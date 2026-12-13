@@ -1,0 +1,35 @@
+[package]
+name = "openui-nsh"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+description = "Native Shell renderer for OpenUI Lang"
+publish = false
+
+[dependencies]
+openui = { path = "vendor/openui", version = "=0.1.0" }
+nsh-core = "0.9.0"
+nsh-base = { version = "0.9.0", default-features = false, features = ["plot"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+url = "2"
+indexmap = "2"
+thiserror = "2"
+
+[dev-dependencies]
+nsh-engine = { version = "0.9.0", default-features = false }
+nsh-testing = { version = "0.9.0", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+nsh-platform-macos = { version = "0.9.0", default-features = false }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+nsh-platform-windows = { version = "0.9.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nsh-platform-linux = { version = "0.9.0", default-features = false }
+
+[profile.dev]
+debug = 0
+incremental = false

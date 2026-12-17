@@ -47,7 +47,7 @@ Choose `cargo/openui-nsh` and a bump: `patch` for fixes, `minor` for features. U
 
 ## Releasing
 
-Releases are automated by the Release workflow, which runs after CI passes on `main`:
+Releases are automated by the Release workflow. Every push to `main` runs CI inside it, then:
 
 1. While changesets are pending, [Sampo](https://github.com/bruits/sampo) opens or updates a **Release (main)** pull request from `release/main`. It consumes the changesets, bumps `Cargo.toml` and `Cargo.lock`, and prepends `CHANGELOG.md`.
 2. Review the changelog and merge the PR when you want to ship. More merged changesets keep updating the same PR.

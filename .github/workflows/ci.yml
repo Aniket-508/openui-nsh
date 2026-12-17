@@ -1,13 +1,12 @@
 name: CI
 
+# Pushes to main run CI through the Release workflow, which calls this one.
 on:
-  push:
-    branches: [main]
-    tags-ignore: ['**']
   pull_request:
     branches: [main]
   # The release workflow dispatches CI for the Sampo release PR.
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

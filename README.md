@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Aniket-508/openui-nsh/actions/workflows/ci.yml"><img src="https://github.com/Aniket-508/openui-nsh/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Aniket-508/openui-nsh/actions/workflows/release.yml"><img src="https://github.com/Aniket-508/openui-nsh/actions/workflows/release.yml/badge.svg?branch=main" alt="CI and release"></a>
   <a href="https://crates.io/crates/openui-nsh"><img src="https://img.shields.io/crates/v/openui-nsh?color=18181b" alt="crates.io"></a>
   <a href="https://docs.rs/openui-nsh"><img src="https://img.shields.io/docsrs/openui-nsh" alt="docs.rs"></a>
   <a href="#spec-coverage"><img src="https://img.shields.io/badge/OpenUI_Lang_1.0-59%2F59_fixtures-2ea44f" alt="OpenUI Lang conformance: 59 of 59 fixtures"></a>

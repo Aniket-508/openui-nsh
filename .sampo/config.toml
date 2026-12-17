@@ -9,5 +9,5 @@ short_tags = "openui-nsh"
 repository = "Aniket-508/openui-nsh"
 
 [packages]
-# Only the renderer crate is released. The starter and prompt are private tooling.
-ignore = ["cargo/nsh-status", "npm/*"]
+# Only the renderer crate is released. The playground, starter, docs and prompt are private tooling.
+ignore = ["cargo/openui-nsh-playground", "npm/*"]

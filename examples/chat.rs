@@ -2,9 +2,12 @@
 mod desktop;
 
 use nsh_base::{button, input, theme};
-use nsh_core::{element::StyleRefinement, prelude::*};
-use openui_nsh::{HostEvent, Phase, RenderSession, Renderer, StreamId, json_value, render};
-use std::time::Duration;
+use nsh_core::{
+    element::{ImageSrc, StyleRefinement},
+    prelude::*,
+};
+use openui_nsh::{HostEvent, Library, Phase, RenderSession, Renderer, StreamId, render};
+use std::{sync::LazyLock, time::Duration};
 
 struct Example {
     name: &'static str,
@@ -14,7 +17,7 @@ struct Example {
     binding: Option<&'static str>,
 }
 
-const EXAMPLES: [Example; 3] = [
+const EXAMPLES: [Example; 4] = [
     Example {
         name: "Orders",
         prompt: "Show me this week's orders by region.",
@@ -36,6 +39,13 @@ const EXAMPLES: [Example; 3] = [
         program: include_str!("tickets.oui"),
         binding: Some("$guests"),
     },
+    Example {
+        name: "Launch",
+        prompt: "Give me the launch brief for Friday.",
+        keywords: &["launch", "brief", "release"],
+        program: include_str!("showcase.oui"),
+        binding: None,
+    },
 ];
 
 #[derive(Clone, Copy)]
@@ -56,8 +66,7 @@ impl Chat {
             self.draft.set(String::new());
             self.hint.set(false);
             self.event.set(None);
-            self.playback
-                .set((index, self.renderer.update(RenderSession::begin)));
+            self.playback.set((index, self.renderer.begin()));
         });
         self.transcript.scroll_to(point(px(0.), px(0.)), false);
     }
@@ -82,10 +91,10 @@ impl Chat {
 const WINDOW_SIZE: (f32, f32) = (1120., 760.);
 
 fn content() -> impl IntoElement {
-    let renderer = Renderer::new(RenderSession::new());
+    let renderer = Renderer::new(Library::default());
     let chat = Chat {
         renderer,
-        playback: signal((0, renderer.update(RenderSession::begin))),
+        playback: signal((0, renderer.begin())),
         question: signal(EXAMPLES[0].prompt.into()),
         draft: signal(String::new()),
         hint: signal(false),
@@ -104,6 +113,7 @@ fn content() -> impl IntoElement {
                 }
                 timer(Duration::from_millis(150)).await;
             }
+            // Problems with the finished reply surface in the inspector's diagnostics.
             renderer.update(|session| session.finish(id));
         });
     });
@@ -139,22 +149,25 @@ fn content() -> impl IntoElement {
         .child(inspector(chat))
 }
 
-fn mark() -> View {
+/// The OpenUI dog, cut from the official wordmark.
+fn mark(size: f32) -> impl IntoElement {
+    static MARK: LazyLock<ImageSrc> =
+        LazyLock::new(|| ImageSrc::svg_markup(include_str!("openui-mark.svg")));
+    svg(MARK.clone()).size(px(size))
+}
+
+/// The dog in a small bordered circle, used as the assistant's avatar.
+fn avatar() -> View {
     view()
         .size(px(32.))
-        .rounded(|| theme().radius)
-        .bg(|| theme().primary)
+        .rounded_full()
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(2.))
-        .children([10., 19., 14.].map(|height| {
-            view()
-                .w(px(4.))
-                .h(px(height))
-                .rounded_full()
-                .bg(|| theme().primary_foreground)
-        }))
+        .bg(rgb(0xffffff))
+        .border_1()
+        .border_color(|| theme().border)
+        .child(mark(22.))
 }
 
 fn header(chat: Chat) -> View {
@@ -213,18 +226,12 @@ fn header(chat: Chat) -> View {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(mark())
+                .child(mark(34.))
                 .child(
-                    text("OpenUI")
-                        .text_size(px(20.))
-                        .font_weight(FontWeight::BOLD)
+                    text("OpenUI for NSH")
+                        .text_size(px(17.))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(|| theme().foreground),
-                )
-                .child(
-                    text("/ NSH")
-                        .text_size(px(20.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(|| theme().muted_foreground),
                 ),
         )
         .child(presets)
@@ -263,7 +270,7 @@ fn transcript(chat: Chat) -> impl IntoElement {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(mark())
+                        .child(avatar())
                         .child(
                             text("NSH")
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -315,8 +322,8 @@ fn composer(chat: Chat) -> View {
                 .child(
                     input()
                         .test_id("composer")
-                        .label("Ask about orders, sign up or tickets")
-                        .placeholder("Ask about orders, sign up or tickets…")
+                        .label("Ask about orders, sign up, tickets or the launch")
+                        .placeholder("Ask about orders, sign up, tickets or the launch…")
                         .placeholder_color(|| color(theme().muted_foreground))
                         .value(chat.draft)
                         .on_change(move |value: &str| {
@@ -353,7 +360,7 @@ fn composer(chat: Chat) -> View {
         .child(
             text(move || {
                 if chat.hint.get() {
-                    "Try one of the three local topics: orders, sign up or tickets."
+                    "Try one of the four local topics: orders, sign up, tickets or the launch."
                 } else {
                     "Offline demo  /  Each prompt replays a sample response."
                 }
@@ -459,7 +466,7 @@ fn status(chat: Chat) -> View {
                     .child(
                         text(move || {
                             chat.renderer.with(|session| match session.state(name) {
-                                Some(value) => format!("{name} = {}", json_value(value)),
+                                Some(value) => format!("{name} = {}", value.to_json()),
                                 None => format!("{name} …"),
                             })
                         })
@@ -512,6 +519,18 @@ fn status(chat: Chat) -> View {
                     None
                 }
             })
+        }))
+        .child(dynamic(move || {
+            let mut issues = view().gap_1().test_id("diagnostics");
+            for issue in chat.renderer.diagnostics() {
+                issues = issues.child(
+                    text(format!("{}: {}", issue.code, issue.message))
+                        .text_size(px(13.))
+                        .text_color(rgb(0xffb994))
+                        .select_text(),
+                );
+            }
+            issues
         }))
 }
 

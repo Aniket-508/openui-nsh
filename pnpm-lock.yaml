@@ -1,0 +1,102 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      sampo:
+        specifier: 0.27.0
+        version: 0.27.0
+
+  prompt:
+    dependencies:
+      '@openuidev/lang-core':
+        specifier: 1.3.0
+        version: 1.3.0(zod@4.6.7)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
+packages:
+
+  '@bruits/sampo-darwin-arm64@0.27.0':
+    resolution: {integrity: sha512-OZqho958yltPEA1I0k9BpyqLkFDIY5M6eVAFm9xcNab4+mdcwAYkVhdwKnWT9fN3kcvhQAmL8k+lS2pALxWqSw==}
+    cpu: [arm64]
+    os: [darwin]
+    hasBin: true
+
+  '@bruits/sampo-darwin-x64@0.27.0':
+    resolution: {integrity: sha512-63O9xEXvbVl+x7Tjf/+WBlBFfnFArB8bUnctessGyRUlVurPohDaYd19Ht4npgGdyTnWW3XGcHqfaxZ4C64elA==}
+    cpu: [x64]
+    os: [darwin]
+    hasBin: true
+
+  '@bruits/sampo-linux-arm64@0.27.0':
+    resolution: {integrity: sha512-a+8oCdfho/kQNx18xYq1Qp6rZLRxHny8SSvQiyNzik9XhNMUai1lRyx8cqODItLB6E16dExLPpBctnbVaJFDNg==}
+    cpu: [arm64]
+    os: [linux]
+    hasBin: true
+
+  '@bruits/sampo-linux-x64@0.27.0':
+    resolution: {integrity: sha512-LJ/SbIDRXuMVwdoSfWojEVkorZRq2C0/m9J4F70W98at44RpeOXXWcqTKlo1l1PJeJ+NtrsKbVQI3GpJImXZww==}
+    cpu: [x64]
+    os: [linux]
+    hasBin: true
+
+  '@bruits/sampo-win32-x64@0.27.0':
+    resolution: {integrity: sha512-cf/agQgGL+dfPmgCfWatBMfaX2xxDEZggLwDLLnyU081j960+rCkvfDLDe68qewNtfP9cyHhk2iWYoYuUh0QIA==}
+    cpu: [x64]
+    os: [win32]
+    hasBin: true
+
+  '@openuidev/lang-core@1.3.0':
+    resolution: {integrity: sha512-vaCeGPUb5++Vqc4LBf0HlACLH/i5xGwKDFyFr8soFG8Pje45H0NzFQKFfzHHlTFmAL91phOS7Jm/AITvWLUa7Q==}
+    peerDependencies:
+      '@modelcontextprotocol/sdk': '>=1.0.0'
+      zod: ^3.25.0 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/sdk':
+        optional: true
+
+  sampo@0.27.0:
+    resolution: {integrity: sha512-7waCBeNtXyZbIaOlTrXOcKhgDH/X/YgQv/bPdK6SiEx97F6O7zfwbe1ZhYOMB3FrEyGHU9SSwvXPIsBKRpYaVg==}
+    engines: {node: '>=22'}
+    hasBin: true
+
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
+snapshots:
+
+  '@bruits/sampo-darwin-arm64@0.27.0':
+    optional: true
+
+  '@bruits/sampo-darwin-x64@0.27.0':
+    optional: true
+
+  '@bruits/sampo-linux-arm64@0.27.0':
+    optional: true
+
+  '@bruits/sampo-linux-x64@0.27.0':
+    optional: true
+
+  '@bruits/sampo-win32-x64@0.27.0':
+    optional: true
+
+  '@openuidev/lang-core@1.3.0(zod@4.6.7)':
+    dependencies:
+      zod: 4.6.7
+
+  sampo@0.27.0:
+    optionalDependencies:
+      '@bruits/sampo-darwin-arm64': 0.27.0
+      '@bruits/sampo-darwin-x64': 0.27.0
+      '@bruits/sampo-linux-arm64': 0.27.0
+      '@bruits/sampo-linux-x64': 0.27.0
+      '@bruits/sampo-win32-x64': 0.27.0
+
+  zod@4.6.7: {}

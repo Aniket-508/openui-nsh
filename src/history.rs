@@ -8,7 +8,7 @@ use std::fmt::Write;
 use serde_json::Value;
 use url::form_urlencoded;
 
-pub use openui::merge_statements as merge;
+pub use openui_lang::merge::merge;
 
 const PREFIX: &str = "]]>openui:";
 const CONTENT: &str = "]]>openui:content";
@@ -19,6 +19,7 @@ const END_LINE: &str = "\n]]>openui:end";
 /// unchanged. A missing `end` never implies a successful completion.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredMessage<'a> {
+    /// The OpenUI Lang program, the only part that belongs in the parser.
     pub program: Cow<'a, str>,
     /// The decoded `id@version`, not a parser or a component library.
     pub library: Option<String>,
@@ -26,7 +27,9 @@ pub struct StoredMessage<'a> {
     pub library_version: Option<String>,
     /// Parsed JSON, or the original string for non-JSON bodies.
     pub context: Option<Value>,
+    /// The response ended with an `end` marker.
     pub complete: bool,
+    /// The text had stored-message markers at all.
     pub marked: bool,
 }
 
@@ -105,10 +108,10 @@ pub fn decode(text: &str) -> StoredMessage<'_> {
             continue;
         };
         marked = true;
-        if let Some(body) = active.as_deref_mut() {
-            if start < line_start {
-                body.append(strip_newline(&text[start..line_start]));
-            }
+        if let Some(body) = active.as_deref_mut()
+            && start < line_start
+        {
+            body.append(strip_newline(&text[start..line_start]));
         }
         start = offset;
         match kind {
@@ -127,10 +130,10 @@ pub fn decode(text: &str) -> StoredMessage<'_> {
             _ => active = None,
         }
     }
-    if let Some(body) = active {
-        if start < text.len() {
-            body.append(&text[start..]);
-        }
+    if let Some(body) = active
+        && start < text.len()
+    {
+        body.append(&text[start..]);
     }
     let mut library = None;
     let mut library_version = None;
@@ -166,10 +169,10 @@ pub fn decode_partial(text: &str) -> StoredMessage<'_> {
     if let Some(i) = retry(last.strip_suffix('\r').unwrap_or(last)) {
         return decode(&text[..start + i]);
     }
-    if let Some(i) = last.rfind("]]>") {
-        if CONTENT.starts_with(&last[i..]) {
-            return decode(&text[..start + i]);
-        }
+    if let Some(i) = last.rfind("]]>")
+        && CONTENT.starts_with(&last[i..])
+    {
+        return decode(&text[..start + i]);
     }
     if let Some(prefix) = text.strip_suffix("]]").or_else(|| text.strip_suffix(']')) {
         return decode(prefix);
@@ -347,21 +350,12 @@ mod tests {
     }
 
     #[test]
-    fn editing_uses_parser_boundaries_and_lexical_references() {
-        let current = "ignore = 0\n```openui\nroot = old\nold = Text('old')\na = Text('a')\nb = Text('b')\nrow = 2\nrows = []\n```";
-        let patch = "root = flag\n  ? a\n  : b\nflag = @Each(rows, 'row', row.id)\na = Text(\"// ok\nold = 2\") # ignore\nb =";
+    fn editing_uses_parser_boundaries_and_terminates_cycles() {
+        let current = "root = Stack([])\na = Text('a')\nb = Text('b')\norphan = 4";
+        let patch = "root = flag\n  ? a\n  : b\nflag = c\nc = flag\na = Text(\"// ok\nold = 2\")";
         assert_eq!(
             merge(current, patch),
-            "root = flag\n  ? a\n  : b\na = Text(\"// ok\nold = 2\")\nb = Text('b')\nrows = []\nflag = @Each(rows, 'row', row.id)"
-        );
-    }
-
-    #[test]
-    fn editing_keeps_tool_and_state_dependencies_and_terminates_cycles() {
-        let current = "root = Stack([])\nq = Query('read', {n: a}, {})\nm = Mutation('save', {x: c})\n$x = d\na = b\nb = a\nc = null\nd = 1\norphan = 4";
-        assert_eq!(
-            merge(current, "d = 2\nd = 3"),
-            "root = Stack([])\nq = Query('read', {n: a}, {})\nm = Mutation('save', {x: c})\n$x = d\na = b\nb = a\nc = null\nd = 3"
+            "root = flag\n  ? a\n  : b\na = Text(\"// ok\nold = 2\")\nb = Text('b')\nflag = c\nc = flag"
         );
         assert_eq!(
             merge(

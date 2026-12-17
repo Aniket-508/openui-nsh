@@ -1,0 +1,16 @@
+{
+  "name": "root",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "changeset": "sampo add",
+    "prompt:test": "pnpm --filter openui-nsh-prompt test"
+  },
+  "devDependencies": {
+    "sampo": "0.27.0"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "packageManager": "pnpm@11.10.0"
+}

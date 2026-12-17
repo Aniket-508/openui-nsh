@@ -1,4 +1,5 @@
-//! Stream the catalog to a backend without requiring an NSH window.
+//! Print the built-in LibrarySpec for a backend prompt generator. No window needed.
 fn main() -> Result<(), serde_json::Error> {
-    serde_json::to_writer_pretty(std::io::stdout().lock(), &openui_nsh::catalog::spec())
+    let spec = openui_nsh::Library::default().spec();
+    serde_json::to_writer_pretty(std::io::stdout().lock(), &spec)
 }

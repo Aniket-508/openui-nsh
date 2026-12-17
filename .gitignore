@@ -1,2 +1,10 @@
 /target/
-/prompt/node_modules/
+node_modules/
+/starter/target/
+/starter/Cargo.lock
+
+# Local, never published
+.DS_Store
+.agents/
+.claude/
+skills-lock.json

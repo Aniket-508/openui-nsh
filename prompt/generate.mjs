@@ -21,7 +21,7 @@ export function nshPrompt(library, { tools = [], editMode = false } = {}) {
       additionalRules: [
         'Use only the listed components. TextContent displays plain text.',
         'Give each form a unique name and each field a unique name in its form.',
-        'Set the type of a form submit button to "submit" and of a cancel button to "button".',
+        'In a form, a "primary" button validates the fields before its action; give cancel buttons the "secondary" or "tertiary" variant.',
       ],
     },
   });

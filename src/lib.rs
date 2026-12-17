@@ -1,60 +1,41 @@
-//! Embeddable OpenUI Lang sessions and native NSH views.
+//! Native NSH views for streaming [OpenUI Lang](https://www.openui.com/docs/openui-lang/specification).
 //!
-//! Create a [`Renderer`] inside an NSH component and mount [`render`] once.
-//! Use [`Renderer::update`] to stream into, replace, or update its [`RenderSession`].
-//! Inspect the session in reactive bindings with [`Renderer::with`]. Host events
-//! are data, not side effects: drain them with [`Renderer::drain_events`].
+//! Create a [`Renderer`] inside an NSH component and mount it once with
+//! [`render`]. Feed it a complete response with [`Renderer::set_source`], or
+//! stream decoded text with [`Renderer::begin`], [`Renderer::push`] and
+//! [`Renderer::finish`]. Controls keep focus and typed text while the response
+//! streams. User actions become [`HostEvent`]s that the host drains with
+//! [`Renderer::drain_events`]; the renderer never opens URLs, sends data or
+//! runs tools on its own.
+//!
+//! The built-in [`Library`] matches the official `openuiLibrary` by name and
+//! argument order. Register application components with [`Library::register`]
+//! and export the ordered LibrarySpec for the model prompt with
+//! [`Library::spec`].
+//!
+//! The language itself (parsing, streaming, evaluation, state, queries,
+//! mutations and actions) is [`openui_lang`]; this crate mounts its pages as
+//! native views and connects them to the host.
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
-pub mod catalog;
-mod data;
+mod catalog;
+mod component;
 pub mod history;
 mod mount;
-pub mod serialize;
+mod registry;
+mod renderer;
 mod session;
 mod tools;
-pub mod validation;
 mod view;
-pub use view::{Renderer, render};
 
+pub use component::{ComponentDef, Param, Type};
 pub use nsh_base;
 pub use nsh_core;
-pub use openui;
+pub use openui_lang;
+pub use openui_lang::Value;
+pub use registry::{Library, Props, RegistrationError};
+pub use renderer::Renderer;
 pub use session::{HostEvent, Issue, Phase, RenderSession, StreamId};
 pub use tools::ToolCall;
-
-use openui::Value;
-use serde_json::{Value as Json, json};
-
-/// Convert data at the host boundary. Action plans cannot cross it as executable data.
-pub fn json_value(value: &Value) -> Json {
-    match value {
-        Value::Bool(b) => json!(b),
-        Value::Number(n) if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 => {
-            json!(*n as i64)
-        }
-        Value::Number(n) => json!(n),
-        Value::String(s) => Json::String(s.to_string()),
-        Value::Array(a) => Json::Array(a.iter().map(json_value).collect()),
-        Value::Object(o) => Json::Object(
-            o.iter()
-                .map(|(k, v)| (k.to_owned(), json_value(v)))
-                .collect(),
-        ),
-        Value::Element(e) => {
-            json!({"type": e.component(), "props": e.props().iter().map(|p| (p.name().to_owned(),json_value(p.value()))).collect::<serde_json::Map<_,_>>() })
-        }
-        _ => Json::Null,
-    }
-}
-
-pub fn runtime_value(value: &Json) -> Value {
-    match value {
-        Json::Null => Value::Null,
-        Json::Bool(b) => Value::Bool(*b),
-        Json::Number(n) => Value::from(n.as_f64()),
-        Json::String(s) => Value::from(s.as_str()),
-        Json::Array(a) => Value::array(a.iter().map(runtime_value)),
-        Json::Object(o) => Value::object(o.iter().map(|(k, v)| (k.as_str(), runtime_value(v)))),
-    }
-}
+pub use view::render;

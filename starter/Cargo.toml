@@ -1,0 +1,32 @@
+[package]
+name = "nsh-status"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A standalone app, not a member of the openui-nsh package.
+[workspace]
+
+[dependencies]
+# Local development builds against this checkout. In your app, use
+# openui-nsh = "0.1" (CI builds this starter against the current Git commit).
+openui-nsh = { path = ".." }
+# NSH's `#[component]` macro expands to `::nsh_core` paths.
+nsh-core = "0.9.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "0.9.0", default-features = false }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "0.9.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "0.9.0", default-features = false }
+
+[dev-dependencies]
+nsh-engine = { version = "0.9.0", default-features = false }
+nsh-testing = { version = "0.9.0", default-features = false }
+
+[profile.dev]
+debug = 0
+incremental = false

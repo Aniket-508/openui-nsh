@@ -27,7 +27,7 @@ test('the actual server prompt preserves native signatures and capabilities', ()
 
 test('the upstream parser accepts each native example with the exported property order', () => {
   const parser = createParser(library.schema, library.root);
-  for (const name of ['signup', 'insights', 'tickets']) {
+  for (const name of ['signup', 'insights', 'tickets', 'showcase']) {
     const source = readFileSync(new URL(`../examples/${name}.oui`, import.meta.url), 'utf8');
     const { root, meta } = parser.parse(source);
     assert.deepEqual(meta.errors, []);

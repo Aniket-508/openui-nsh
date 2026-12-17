@@ -1,0 +1,7 @@
+packages:
+  - prompt
+
+# Only native helpers the tooling actually needs may run install scripts.
+allowBuilds:
+  "@openuidev/lang-core": false
+  fsevents: false

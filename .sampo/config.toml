@@ -1,0 +1,13 @@
+version = 1
+
+[git]
+default_branch = "main"
+# Tags read vX.Y.Z, matching the crates.io version.
+short_tags = "openui-nsh"
+
+[github]
+repository = "Aniket-508/openui-nsh"
+
+[packages]
+# Only the renderer crate is released. The starter and prompt are private tooling.
+ignore = ["cargo/nsh-status", "npm/*"]

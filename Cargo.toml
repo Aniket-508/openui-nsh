@@ -1,23 +1,30 @@
 [package]
 name = "openui-nsh"
 version = "0.1.0"
+repository = "https://github.com/Aniket-508/openui-nsh"
+documentation = "https://docs.rs/openui-nsh"
 edition = "2024"
 rust-version = "1.97"
-description = "Native Shell renderer for OpenUI Lang"
-publish = false
+description = "Native Shell (NSH) renderer for OpenUI Lang: streaming generative UI without a webview"
+license = "MIT"
+readme = "README.md"
+keywords = ["openui", "generative-ui", "nsh", "llm", "streaming"]
+categories = ["gui", "parser-implementations"]
+# Only what the crate needs to build; media and fixtures stay on GitHub.
+include = ["/src", "/examples", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
 [dependencies]
-openui = { path = "vendor/openui", version = "=0.1.0" }
+openui-lang = "0.1.1"
 nsh-core = "0.9.0"
 nsh-base = { version = "0.9.0", default-features = false, features = ["plot"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-regex = "1"
 url = "2"
 indexmap = "2"
 thiserror = "2"
 
 [dev-dependencies]
+regex = "1"
 nsh-engine = { version = "0.9.0", default-features = false }
 nsh-testing = { version = "0.9.0", default-features = false }
 

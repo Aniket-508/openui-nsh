@@ -1,0 +1,66 @@
+name: Release
+
+# Runs after CI passes on main. With pending changesets, Sampo opens or updates
+# the "Release (main)" PR. Merging that PR tags vX.Y.Z, creates the GitHub
+# release from CHANGELOG.md and publishes the crate to crates.io.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  id-token: write # crates.io trusted publishing
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  RELEASE_BRANCH: release/main
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      # A CARGO_REGISTRY_TOKEN secret wins; without one, the job signs in to
+      # crates.io through trusted publishing. Secrets can't appear in `if`.
+      - name: Check for a registry token
+        id: token
+        env:
+          HAS_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+        run: echo "present=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+      - name: Sign in to crates.io
+        id: crates-io
+        if: steps.token.outputs.present != 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Prepare the release PR or publish
+        uses: bruits/sampo/crates/sampo-github-action@54759656ab72a4667ec0d3d4a5bace03eb5d6006 # npm-sampo-v0.27.0
+        with:
+          command: auto
+          base-branch: main
+          pr-branch: ${{ env.RELEASE_BRANCH }}
+          create-github-release: true
+          # CI on macOS already built and tested this commit, and the Linux
+          # runner lacks NSH's GTK 4 system libraries.
+          cargo-args: --no-verify
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.crates-io.outputs.token }}
+          SAMPO_RELEASE_BRANCH: main
+      # Pushes made with GITHUB_TOKEN don't trigger workflows by themselves.
+      - name: Run CI on the release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh pr view "$RELEASE_BRANCH" --json state -q .state 2>/dev/null)" == OPEN ]]; then
+            gh workflow run ci.yml --ref "$RELEASE_BRANCH"
+          fi

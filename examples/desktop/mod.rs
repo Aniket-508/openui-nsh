@@ -20,23 +20,7 @@ pub fn App() -> impl IntoElement {
 }
 
 pub fn root() -> platform::Root {
-    let theme = r##"{
-        "cssVars": {
-            "light": {
-                "primary": "#115e59", "primary-foreground": "#ffffff",
-                "sidebar": "#f5f8f8", "muted": "#edf2f2",
-                "chart-1": "#0d9488", "chart-2": "#2563eb", "chart-3": "#c2410c",
-                "chart-4": "#7c3aed", "chart-5": "#be185d"
-            },
-            "dark": {
-                "primary": "#5eead4", "primary-foreground": "#102322",
-                "background": "#10191d", "card": "#1c292e", "sidebar": "#142125",
-                "chart-1": "#5eead4", "chart-2": "#93c5fd", "chart-3": "#fdba74",
-                "chart-4": "#c4b5fd", "chart-5": "#f9a8d4"
-            }
-        }
-    }"##;
-    platform::Root::of::<App>().tokens(nsh_base::tokens_of(Some(theme)).unwrap())
+    platform::Root::of::<App>().tokens(openui_nsh::theme::tokens())
 }
 
 pub fn run() -> impl std::process::Termination {

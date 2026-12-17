@@ -8,7 +8,7 @@ use nsh_platform_macos as platform;
 use nsh_platform_windows as platform;
 use openui_nsh::{
     ComponentDef, Library, Param, Renderer, Type,
-    nsh_base::{self, theme},
+    nsh_base::theme,
     render,
 };
 
@@ -71,7 +71,7 @@ fn App() -> impl IntoElement {
 }
 
 fn root() -> platform::Root {
-    platform::Root::of::<App>().tokens(nsh_base::tokens_of(None).expect("default theme"))
+    platform::Root::of::<App>().tokens(openui_nsh::theme::tokens())
 }
 
 fn main() -> impl std::process::Termination {

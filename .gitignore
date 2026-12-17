@@ -8,3 +8,8 @@ node_modules/
 .agents/
 .claude/
 skills-lock.json
+/docs/.blume/
+/docs/.astro/
+/docs/dist/
+/docs/public/playground/
+/docs/.vercel/

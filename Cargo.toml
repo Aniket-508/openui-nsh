@@ -1,3 +1,9 @@
+[workspace]
+members = [".", "playground"]
+default-members = ["."]
+exclude = ["starter"]
+resolver = "3"
+
 [package]
 name = "openui-nsh"
 version = "0.1.0"

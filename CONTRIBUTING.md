@@ -16,10 +16,24 @@ pnpm prompt:test
 | Path | Workspace | Purpose |
 | --- | --- | --- |
 | `.` | Cargo | The `openui-nsh` crate. The only released package. |
-| `starter/` | standalone | A small app that depends on the crate, as users do. |
+| `playground/` | Cargo | WebAssembly build of the crate on NSH's web backend, for the docs playground. |
+| `starter/` | standalone | An app that depends on the published crate, as users do. |
+| `docs/` | pnpm | Blume documentation site and playground UI. |
 | `prompt/` | pnpm | Generates a system prompt from the exported LibrarySpec. |
 
 The [conformance fixtures](tests/fixtures/1.0) are the unmodified official OpenUI Lang 1.0 fixtures. Don't edit them; fix the renderer instead.
+
+## Docs and playground
+
+The playground build needs the WebAssembly target, an LLVM clang with the WebAssembly backend (NSH's zstd dependency is C) and binaryen's `wasm-opt`:
+
+```sh
+rustup target add wasm32-unknown-unknown
+brew install llvm binaryen   # Linux: clang, lld and binaryen from your package manager
+pnpm docs:dev
+```
+
+`pnpm docs:build` writes the static site to `docs/dist/`. Deploy only that folder (`vercel deploy docs/dist --prod` from a linked `docs/`). The root `vercel.json` turns off Vercel's Git deployments: their builders have no Rust or WebAssembly toolchain, so a Git build would publish an empty site.
 
 ## Changesets
 

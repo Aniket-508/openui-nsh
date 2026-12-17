@@ -1,4 +1,5 @@
 packages:
+  - docs
   - prompt
 
 # Only native helpers the tooling actually needs may run install scripts.

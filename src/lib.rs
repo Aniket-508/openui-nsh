@@ -13,6 +13,9 @@
 //! and export the ordered LibrarySpec for the model prompt with
 //! [`Library::spec`].
 //!
+//! The renderer draws with your app's NSH theme. [`theme::tokens`] is
+//! shadcn/ui's black-and-white zinc theme the examples use.
+//!
 //! The language itself (parsing, streaming, evaluation, state, queries,
 //! mutations and actions) is [`openui_lang`]; this crate mounts its pages as
 //! native views and connects them to the host.
@@ -26,6 +29,7 @@ mod mount;
 mod registry;
 mod renderer;
 mod session;
+pub mod theme;
 mod tools;
 mod view;
 

@@ -164,7 +164,7 @@ fn avatar() -> View {
         .flex_row()
         .items_center()
         .justify_center()
-        .bg(rgb(0xffffff))
+        .bg(|| theme().background)
         .border_1()
         .border_color(|| theme().border)
         .child(mark(22.))
@@ -255,13 +255,13 @@ fn transcript(chat: Chat) -> impl IntoElement {
                         .rounded(px(16.))
                         .px_4()
                         .py_3()
-                        .bg(|| theme().primary)
+                        .bg(|| theme().muted)
                         .child(
                             text(chat.question)
                                 .test_id("question")
                                 .text_size(px(15.))
                                 .line_height(px(21.))
-                                .text_color(|| theme().primary_foreground)
+                                .text_color(|| theme().foreground)
                                 .select_text(),
                         ),
                 )
@@ -298,7 +298,7 @@ fn transcript(chat: Chat) -> impl IntoElement {
                             .test_id("receipt")
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(AdaptiveColor::rgb(0x087466, 0x68e7cd))
+                            .text_color(|| theme().foreground)
                         })
                     })
                 })),
@@ -376,43 +376,46 @@ fn composer(chat: Chat) -> View {
         )
 }
 
-// Highlight literals, components and references in the bundled programs. Static slices
-// keep the inspector independent of the lifetime of a borrow of the stream parser.
+// shadcn-style monochrome highlighting: names, components, references and
+// numbers stand out in white, strings in light zinc, punctuation recedes. Static
+// slices keep the inspector independent of a borrow of the stream parser.
+const INK: u32 = 0xfafafa;
+const STRING: u32 = 0xd4d4d8;
+const QUIET: u32 = 0x71717a;
+
+fn strong(part: &'static str) -> Text {
+    text(part)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(INK))
+}
+
 fn source_line(mut line: &'static str) -> Text {
     let mut code = text("")
         .font_family("ui-monospace")
         .text_size(px(13.))
         .line_height(px(21.))
-        .text_color(|| theme().foreground.dark);
+        .text_color(rgb(QUIET));
     if let Some((name, rest)) = line.split_once(" = ") {
-        code = code
-            .child(text(name).text_color(rgb(0x8cbfff)))
-            .child(" = ");
+        code = code.child(strong(name)).child(" = ");
         line = rest;
     }
-    while let Some(start) =
-        line.find(|c: char| matches!(c, '"' | '$' | '@') || c.is_ascii_uppercase())
-    {
+    while let Some(start) = line.find(|c: char| {
+        matches!(c, '"' | '$' | '@') || c.is_ascii_uppercase() || c.is_ascii_digit()
+    }) {
         if start != 0 {
             code = code.child(&line[..start]);
         }
         line = &line[start..];
-        let (len, tint) = if let Some(literal) = line.strip_prefix('"') {
-            (literal.find('"').map_or(line.len(), |i| i + 2), 0x68e7cd)
-        } else {
-            let len = line[1..]
-                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .map_or(line.len(), |i| i + 1);
-            (
-                len,
-                if line.starts_with(['@', '$']) {
-                    0xffb994
-                } else {
-                    0xbda7ff
-                },
-            )
-        };
-        code = code.child(text(&line[..len]).text_color(rgb(tint)));
+        if let Some(literal) = line.strip_prefix('"') {
+            let len = literal.find('"').map_or(line.len(), |i| i + 2);
+            code = code.child(text(&line[..len]).text_color(rgb(STRING)));
+            line = &line[len..];
+            continue;
+        }
+        let len = line[1..]
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.')
+            .map_or(line.len(), |i| i + 1);
+        code = code.child(strong(&line[..len]));
         line = &line[len..];
     }
     code.child(line)
@@ -452,7 +455,9 @@ fn status(chat: Chat) -> View {
         .rounded(px(12.))
         .p_4()
         .gap_2()
-        .bg(|| theme().card.dark)
+        .bg(rgb(0x111113))
+        .border_1()
+        .border_color(|| theme().border.dark)
         .child(dynamic(move || {
             EXAMPLES[chat.playback.get().0].binding.map(|name| {
                 view()
@@ -488,7 +493,7 @@ fn status(chat: Chat) -> View {
                                 text(format!("Host event  /  {}", event.kind))
                                     .test_id("event-type")
                                     .text_size(px(13.))
-                                    .text_color(rgb(0x68e7cd)),
+                                    .text_color(|| theme().muted_foreground.dark),
                             )
                             .child(
                                 scroll().max_h(px(90.)).child(
@@ -526,7 +531,7 @@ fn status(chat: Chat) -> View {
                 issues = issues.child(
                     text(format!("{}: {}", issue.code, issue.message))
                         .text_size(px(13.))
-                        .text_color(rgb(0xffb994))
+                        .text_color(|| theme().destructive.dark)
                         .select_text(),
                 );
             }
@@ -593,10 +598,10 @@ fn inspector(chat: Chat) -> View {
                         .items_center()
                         .gap_2()
                         .child(view().size(px(8.)).rounded_full().bg(move || {
-                            if phase.get() == Phase::Finished {
-                                rgb(0x68e7cd)
+                            if phase.get() == Phase::Streaming {
+                                theme().foreground.dark
                             } else {
-                                rgb(0xffc48d)
+                                theme().muted_foreground.dark
                             }
                         }))
                         .child(

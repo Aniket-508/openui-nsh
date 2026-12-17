@@ -1,0 +1,67 @@
+---
+title: OpenUI for NSH
+description: Render streaming, interactive OpenUI Lang replies as native Native Shell (NSH) views.
+sidebar:
+  label: Overview
+  icon: book-open
+---
+
+OpenUI for NSH renders OpenUI Lang, the UI language models write, as native [Native Shell](https://nsh.dev) controls. It includes the 42 official OpenUI components, and you can register your own.
+
+## Install
+
+```sh
+cargo add openui-nsh
+```
+
+Cargo also fetches NSH and the language runtime, [openui-lang](https://crates.io/crates/openui-lang). Everything comes from crates.io; no Git dependencies or patches.
+
+## Stream a reply
+
+Push the model's text into a `Renderer` as it arrives. The view updates after every push.
+
+```rust
+use openui_nsh::{Library, Renderer, nsh_core::prelude::*, render};
+
+#[component]
+fn Reply() -> impl IntoElement {
+    let ui = Renderer::new(Library::default());
+    ui.begin();
+    ui.push("root = Stack([total, add])\n$guests = 2\n");
+    ui.push("total = TextContent(\"Total: $\" + $guests * 24, \"large-heavy\")\n");
+    ui.push("add = Button(\"Add guest\", @Set($guests, $guests + 1))");
+    ui.finish(); // buttons enable once the reply is complete
+    render(ui)
+}
+```
+
+The program the model sent:
+
+```text counter.oui
+root = Stack([total, add])
+$guests = 2
+total = TextContent("Total: $" + $guests * 24, "large-heavy")
+add = Button("Add guest", @Set($guests, $guests + 1))
+```
+
+It shows a \$48 total. **Add guest** raises it to \$72. The state lives in the reply, so this needs no Rust code and no second model call.
+
+<a class="pass not-prose" href="/playground/" data-astro-reload="">
+  <span class="label">Try it in the playground <span aria-hidden="true">→</span></span>
+  <span class="stub">WebAssembly</span>
+</a>
+
+To reach your app, a reply uses `@ToAssistant`. In the <a href="/playground/#tickets" data-astro-reload="">ticket example</a>, **Confirm selection** sends a message and a snapshot of the state. Read it with `drain_events()`.
+
+![The ticket example after adding two guests. The total is $96 and the host event shows $guests = 4 beside the source.](/tickets.png)
+
+## Next steps
+
+- [Quickstart](/quickstart): create an app and open a window.
+- [Embed a response](/embedding): mount a reply inside your own view.
+- [Stream a response](/streaming): partial text, cancellation and edits.
+- [Actions and forms](/actions): validation and submitted values.
+- [Custom components](/custom-components): register a native view.
+- [Component reference](/components): arguments and defaults.
+
+[Source on GitHub](https://github.com/Aniket-508/openui-nsh)

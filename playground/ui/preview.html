@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NSH preview</title>
+<style>
+  html, body { width:100%; height:100%; margin:0; overflow:hidden; background:#fff }
+  #app { position:fixed; inset:0 }
+</style>
+<div id="app" aria-label="Rendered OpenUI controls"></div>
+<script type="module">
+  // NSH's web backend draws the Rust app into #app as DOM. The page talks to
+  // it through the player: host events in, `host.post` out.
+  function send(type, detail) { parent.postMessage({ type, detail }, location.origin) }
+  addEventListener('error', event => send('failed', event.message));
+  addEventListener('unhandledrejection', event => send('failed', String(event.reason)));
+  try {
+    const { createPlayer } = await import('./nsh.js');
+    const player = await createPlayer(document.getElementById('app'), {
+      wasm: new URL('./openui-nsh.wasm', import.meta.url),
+      dark: false,
+      embedded: true,
+      overlay: false,
+      onError: message => send('failed', message),
+      host: {
+        call(name) { throw new Error(`no host function ${name}`) },
+        post(name, args) { send(name, args) },
+      },
+    });
+    addEventListener('message', event => {
+      if (event.origin !== location.origin || event.source !== parent) return;
+      const { type, text } = event.data;
+      if (['replace', 'begin', 'push', 'finish'].includes(type)) player.hostEvent(type, text ?? null);
+    });
+    player.runRust();
+    send('ready', null);
+  } catch (error) {
+    send('failed', String(error));
+  }
+</script>
+</html>

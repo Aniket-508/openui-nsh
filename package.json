@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "changeset": "sampo add",
+    "docs:dev": "pnpm --filter openui-nsh-docs dev",
+    "docs:build": "pnpm --filter openui-nsh-docs build",
     "prompt:test": "pnpm --filter openui-nsh-prompt test"
   },
   "devDependencies": {

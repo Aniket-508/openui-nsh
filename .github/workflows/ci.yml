@@ -60,6 +60,9 @@ jobs:
         working-directory: starter
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        # The starter depends on the published crate, as apps do. Build it
+        # against this commit instead.
         run: |
+          sed -i '' 's|^openui-nsh = .*|openui-nsh = { path = ".." }|' Cargo.toml
           cargo build
           cargo test

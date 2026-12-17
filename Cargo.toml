@@ -6,7 +6,7 @@ resolver = "3"
 
 [package]
 name = "openui-nsh"
-version = "0.1.0"
+version = "0.2.0"
 repository = "https://github.com/Aniket-508/openui-nsh"
 homepage = "https://openui-nsh.vercel.app"
 documentation = "https://docs.rs/openui-nsh"

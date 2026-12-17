@@ -1,5 +1,11 @@
 # openui-nsh
 
+## 0.2.0 — 2026-12-17
+
+### Minor changes
+
+- [d80c80c](https://github.com/Aniket-508/openui-nsh/commit/d80c80c0b28ae29288b86fa16bead99459c813d6) Add `openui_nsh::theme`: shadcn/ui's black-and-white zinc theme as NSH tokens (`theme::tokens()`) and as a `cssVars` file (`theme::CSS_VARS`) you can extend. Charts are greyscale and only errors are red. Upright charts now space their value axis labels by height instead of labelling every step. The docs site and its WebAssembly playground run the renderer on NSH's web backend. — Thanks @Aniket-508!
+
 ## 0.1.0
 
 ### Minor changes

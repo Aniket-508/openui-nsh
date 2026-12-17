@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 # CI builds this starter against the current commit instead.
-openui-nsh = "0.1"
+openui-nsh = "0.2"
 # NSH's `#[component]` macro expands to `::nsh_core` paths.
 nsh-core = "0.9.0"
 

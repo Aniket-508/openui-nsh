@@ -86,12 +86,14 @@ pub(crate) fn binding<'a>(e: &'a Element, name: &str) -> Option<&'a str> {
     }
 }
 
-pub(crate) fn items<'a>(e: &'a Element, slot: &str) -> impl Iterator<Item = &'a Element> {
+fn values<'a>(e: &'a Element, slot: &str) -> &'a [Value] {
     e.props
         .get(slot)
-        .into_iter()
-        .flat_map(|v| v.list().unwrap_or(std::slice::from_ref(v)))
-        .filter_map(Read::element)
+        .map_or(&[], |v| v.list().unwrap_or(std::slice::from_ref(v)))
+}
+
+pub(crate) fn items<'a>(e: &'a Element, slot: &str) -> impl Iterator<Item = &'a Element> {
+    values(e, slot).iter().filter_map(Read::element)
 }
 
 fn identity(e: &Element) -> Option<&str> {
@@ -126,18 +128,26 @@ impl<'a> Node<'a> {
             e,
         }
     }
-    pub fn children(self, slot: &'static str) -> impl Iterator<Item = Self> {
+    // Keep the original index even if earlier entries are null or scalar.
+    fn children(self, slot: &'static str) -> impl Iterator<Item = (usize, Self)> {
         let mut counts = HashMap::new();
-        items(self.e, slot).map(move |e| {
-            let id = (e.name.as_str(), identity(e));
-            let count = counts.entry(id).or_insert(0usize);
-            let ordinal = *count;
-            *count += 1;
-            Self {
-                key: self.key.child((slot, id, ordinal)),
-                e,
-            }
-        })
+        values(self.e, slot)
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, value)| {
+                let e = value.element()?;
+                let id = (e.name.as_str(), identity(e));
+                let count = counts.entry(id).or_insert(0usize);
+                let ordinal = *count;
+                *count += 1;
+                Some((
+                    index,
+                    Self {
+                        key: self.key.child((slot, id, ordinal)),
+                        e,
+                    },
+                ))
+            })
     }
 }
 
@@ -160,8 +170,8 @@ impl Row {
     }
     pub fn e(&self) -> &Element {
         self.path.iter().fold(&*self.tree, |e, &(slot, i)| {
-            items(e, slot)
-                .nth(i)
+            values(e, slot)[i]
+                .element()
                 .expect("a row's path stays inside its tree")
         })
     }
@@ -173,14 +183,11 @@ impl Row {
     }
     /// The rows of `slot`, in order, keyed as [`Node::children`] keys them.
     pub fn children(&self, slot: &'static str) -> impl Iterator<Item = Row> + '_ {
-        self.node()
-            .children(slot)
-            .enumerate()
-            .map(move |(i, child)| Row {
-                key: child.key,
-                tree: self.tree.clone(),
-                path: self.path.iter().copied().chain([(slot, i)]).collect(),
-            })
+        self.node().children(slot).map(move |(i, child)| Row {
+            key: child.key,
+            tree: self.tree.clone(),
+            path: self.path.iter().copied().chain([(slot, i)]).collect(),
+        })
     }
 }
 impl PartialEq for Row {
@@ -423,7 +430,7 @@ impl Mount {
             _ => &[],
         };
         for &slot in slots {
-            for child in node.children(slot) {
+            for (_, child) in node.children(slot) {
                 if !cx.library.accepts(&e.name, slot, &child.e.name) {
                     self.reject(child, "Component not allowed in this slot");
                     continue;

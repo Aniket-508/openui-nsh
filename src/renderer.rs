@@ -28,6 +28,11 @@ use nsh_core::prelude::*;
 pub struct Renderer {
     session: Stored<RenderSession>,
     changed: Signal<()>,
+    events: Signal<()>,
+    tools: Signal<()>,
+    issues: Signal<()>,
+    scheduled: Stored<Option<StreamId>>,
+    owner: Owner,
 }
 
 impl Renderer {
@@ -42,6 +47,11 @@ impl Renderer {
         Self {
             session: stored(session),
             changed: signal_with((), SignalEquals::Never),
+            events: signal_with((), SignalEquals::Never),
+            tools: signal_with((), SignalEquals::Never),
+            issues: signal_with((), SignalEquals::Never),
+            scheduled: stored(None),
+            owner: Owner::current(),
         }
     }
 
@@ -59,8 +69,23 @@ impl Renderer {
 
     /// Change the session and publish one update to the mounted view.
     pub fn update<R>(self, change: impl FnOnce(&mut RenderSession) -> R) -> R {
-        let result = self.session.with(change);
-        self.changed.set(());
+        let (result, (events, tools), issues) = self.session.with(|session| {
+            let before = session.issues_revision;
+            let result = change(session);
+            (result, session.pending(), session.issues_revision != before)
+        });
+        batch(|| {
+            self.changed.set(());
+            if events {
+                self.events.set(());
+            }
+            if tools {
+                self.tools.set(());
+            }
+            if issues {
+                self.issues.set(());
+            }
+        });
         result
     }
 
@@ -73,6 +98,15 @@ impl Renderer {
     /// `update(|s| s.push(id, delta))` rejects chunks of an older stream.
     pub fn begin(self) -> StreamId {
         self.update(RenderSession::begin)
+    }
+
+    /// Start a response with a generation-bound writer that batches deltas
+    /// until the next display frame. See [`StreamHandle::push`].
+    pub fn stream(self) -> StreamHandle {
+        StreamHandle {
+            renderer: self,
+            id: self.begin(),
+        }
     }
 
     /// Append a decoded text delta to the current stream. Batch tokens once per frame.
@@ -93,20 +127,74 @@ impl Renderer {
     /// Take the host events produced since the last call. Call it from an NSH
     /// effect: the read subscribes, and draining does not publish an update.
     pub fn drain_events(self) -> Vec<HostEvent> {
-        self.changed.get();
+        self.events.get();
         self.session.with(RenderSession::drain_events)
     }
 
     /// Take authorized tool requests for the host to resolve outside the view.
     /// Return each result with `update(|s| s.complete_tool(id, result))`.
     pub fn drain_tools(self) -> Vec<ToolCall> {
-        self.changed.get();
+        self.tools.get();
         self.session.with(RenderSession::drain_tools)
     }
 
     /// Parser, validation and runtime problems of the current response.
     pub fn diagnostics(self) -> Vec<Issue> {
-        self.with(|s| s.diagnostics().to_vec())
+        self.issues.get();
+        self.peek(|s| s.diagnostics().to_vec())
+    }
+}
+
+/// A writer for one response, created by [`Renderer::stream`]. Calls
+/// return false after cancellation, completion, replacement or overflow.
+#[derive(Clone, Copy, Debug)]
+pub struct StreamHandle {
+    renderer: Renderer,
+    id: StreamId,
+}
+
+impl StreamHandle {
+    /// Queue text for the next frame. The source limit applies immediately.
+    #[must_use]
+    pub fn push(self, delta: &str) -> bool {
+        let r = self.renderer;
+        if !r.peek(|s| s.stream_id() == self.id && s.phase() == crate::Phase::Streaming) {
+            return false;
+        }
+        if !r.session.with(|s| s.append(self.id, delta)) {
+            // Overflow cancels the response and publishes a diagnostic.
+            r.changed.set(());
+            r.issues.set(());
+            return false;
+        }
+        if !delta.is_empty() && r.scheduled.with(|slot| slot.replace(self.id)) != Some(self.id) {
+            r.owner.run(move || {
+                request_animation_frame(move |_| {
+                    if r.scheduled
+                        .with(|slot| slot.take_if(|id| *id == self.id))
+                        .is_some()
+                        && r.peek(|s| {
+                            s.stream_id() == self.id && s.phase() == crate::Phase::Streaming
+                        })
+                    {
+                        r.update(RenderSession::flush);
+                    }
+                });
+            });
+        }
+        true
+    }
+
+    /// Parse all queued text immediately and enable actions.
+    #[must_use]
+    pub fn finish(self) -> bool {
+        self.renderer.update(|s| s.finish(self.id))
+    }
+
+    /// Stop this response, keeping the last displayed frame.
+    #[must_use]
+    pub fn cancel(self) -> bool {
+        self.renderer.update(|s| s.cancel(self.id))
     }
 }
 

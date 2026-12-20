@@ -153,6 +153,9 @@ pub struct RenderSession {
     /// The host's first and latest `tick`. The session never reads the
     /// clock itself, because `Instant::now` panics on `wasm32-unknown-unknown`.
     clock: Option<(Instant, Instant)>,
+    wake_ms: Option<u64>,
+    #[cfg(feature = "native")]
+    pub(crate) issues_revision: u64,
     events: Vec<HostEvent>,
     issues: Vec<Issue>,
     changed: bool,
@@ -182,6 +185,9 @@ impl RenderSession {
             tools: Tools::default(),
             continuations: HashMap::new(),
             clock: None,
+            wake_ms: None,
+            #[cfg(feature = "native")]
+            issues_revision: 0,
             events: vec![],
             issues: vec![],
             changed: false,
@@ -225,6 +231,11 @@ impl RenderSession {
     pub fn drain_events(&mut self) -> Vec<HostEvent> {
         std::mem::take(&mut self.events)
     }
+    #[cfg(feature = "native")]
+    pub(crate) fn pending(&self) -> (bool, bool) {
+        (!self.events.is_empty(), self.tools.ready())
+    }
+
     /// The NSH `test_id` of the first mounted occurrence of a statement, for
     /// tests and host automation.
     pub fn widget_key(&self, statement: &str) -> Option<String> {
@@ -261,6 +272,7 @@ impl RenderSession {
     }
     fn detach(&mut self) {
         self.generation = fresh();
+        self.wake_ms = None;
         self.tools.reset();
         self.continuations.clear();
         self.events.clear();
@@ -270,6 +282,7 @@ impl RenderSession {
     /// over what the user changed.
     fn reset_runtime(&mut self, keep: bool) {
         self.continuations.clear();
+        self.wake_ms = None;
         let mut runtime = Runtime::new(self.views.parser().clone());
         if keep {
             runtime.restore(&self.runtime.store().changed(), IndexMap::new());
@@ -300,20 +313,30 @@ impl RenderSession {
     /// `]]>openui:` marker lines are decoded as in a stored message.
     #[must_use]
     pub fn push(&mut self, id: StreamId, delta: &str) -> bool {
+        if !self.append(id, delta) {
+            return false;
+        }
+        self.flush();
+        self.active()
+    }
+
+    pub(crate) fn append(&mut self, id: StreamId, delta: &str) -> bool {
         if self.generation != id || self.phase != Phase::Streaming {
             return false;
         }
         if self.raw.len().saturating_add(delta.len()) > MAX_SOURCE {
             return self.overflow();
         }
-        if !delta.is_empty() {
-            self.raw.push_str(delta);
-            if self.advance(false) {
-                self.refresh();
-            }
-        }
-        self.active()
+        self.raw.push_str(delta);
+        true
     }
+
+    pub(crate) fn flush(&mut self) {
+        if self.advance(false) {
+            self.refresh();
+        }
+    }
+
     /// End stream `id`: parse the rest, run queries and enable actions.
     #[must_use]
     pub fn finish(&mut self, id: StreamId) -> bool {
@@ -493,8 +516,8 @@ impl RenderSession {
                     }
                 }
                 Effect::Event(event) => self.emit(event),
-                // The host drives refreshes with `tick`; every caller redraws.
-                Effect::Wake { .. } | Effect::Redraw => {}
+                Effect::Wake { at_ms } => self.wake_ms = Some(at_ms),
+                Effect::Redraw => {}
             }
         }
     }
@@ -570,6 +593,10 @@ impl RenderSession {
         if self.issues != issues {
             self.issues = issues;
             self.changed = true;
+            #[cfg(feature = "native")]
+            {
+                self.issues_revision = self.issues_revision.wrapping_add(1);
+            }
         }
     }
     /// Select a tab, or open an accordion section ("" closes all).

@@ -63,11 +63,19 @@ impl RenderSession {
         self.refresh();
         true
     }
+    /// Earliest query refresh, after the first [`Self::tick`] establishes
+    /// the host's clock. Recheck after delivering tool results or ticking.
+    pub fn next_wake(&self) -> Option<Instant> {
+        let (epoch, _) = self.clock?;
+        epoch.checked_add(std::time::Duration::from_millis(self.wake_ms?))
+    }
+
     /// Advance refresh timers from the host's poll loop, never from view construction.
     pub fn tick(&mut self, now: Instant) {
         if self.phase == Phase::Finished {
             let epoch = self.clock.map_or(now, |(epoch, _)| epoch);
             self.clock = Some((epoch, now));
+            self.wake_ms = None;
             let effects = self.runtime.tick(self.clock());
             self.run(effects);
             self.report();
@@ -368,10 +376,12 @@ mod tests {
         let first = only(&mut s);
         assert!(s.complete_tool(first.id, Ok(json!("old"))));
         assert_eq!(texts(&s), ["old"]);
+        assert_eq!(s.next_wake(), Some(start + Duration::from_secs(2)));
         s.tick(start + Duration::from_secs(1));
         assert!(s.drain_tools().is_empty());
         s.tick(start + Duration::from_secs(2));
         let refresh = only(&mut s);
+        assert_eq!(s.next_wake(), None);
         // Never two timer-driven fetches of one query at once.
         s.tick(start + Duration::from_secs(7));
         assert!(s.drain_tools().is_empty());

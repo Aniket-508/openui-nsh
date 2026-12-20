@@ -131,6 +131,11 @@ impl Tools {
         self.pending.len() - self.deferred.len()
     }
 
+    #[cfg(feature = "native")]
+    pub fn ready(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
     pub fn drain(&mut self) -> Vec<ToolCall> {
         std::mem::take(&mut self.queue)
     }

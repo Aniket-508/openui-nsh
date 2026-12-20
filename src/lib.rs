@@ -39,7 +39,7 @@ pub use nsh_core;
 pub use openui_lang;
 pub use openui_lang::Value;
 pub use registry::{Library, Props, RegistrationError};
-pub use renderer::Renderer;
+pub use renderer::{Renderer, StreamHandle};
 pub use session::{HostEvent, Issue, Phase, RenderSession, StreamId};
 pub use tools::ToolCall;
 pub use view::render;

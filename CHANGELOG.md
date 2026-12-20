@@ -1,5 +1,11 @@
 # openui-nsh
 
+## 0.3.0 — 2026-12-20
+
+### Minor changes
+
+- [092bebd](https://github.com/Aniket-508/openui-nsh/commit/092bebd60e5b9c1a22999a7951cba28df4d5df1d) Add frame-batched stream writers, query wake deadlines, typed custom form controls and a library builder. Disable default features for headless schema export and session replay. Improve wide-list rendering and reduce idle host notifications. Fix form scoping, primary validation, keyboard submission, overlapping mutations, regenerated defaults and literal callout visibility. Imported LibrarySpecs now reject registration to preserve their definitions. — Thanks @devin-ai-integration[bot]!
+
 ## 0.2.0 — 2026-12-17
 
 ### Minor changes

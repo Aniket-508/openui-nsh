@@ -52,8 +52,14 @@ impl RenderSession {
             Err(message) => Err(ToolError::Failed(message)),
         };
         let now = self.clock();
+        let success = result.is_ok();
         let effects = self.runtime.deliver(fetch, result, now);
         self.run(effects);
+        if let Some((plan, form)) = self.continuations.remove(&fetch)
+            && success
+        {
+            self.execute(plan, form);
+        }
         self.refresh();
         true
     }
@@ -173,12 +179,67 @@ impl RenderSession {
             }
         }
         self.action_issue = None;
-        let effects = self
-            .runtime
-            .act(&button.label, button.scope.as_deref(), Some(plan));
-        self.run(effects);
+        self.execute(plan.clone(), button.scope.clone());
         self.refresh();
         None
+    }
+
+    /// openui-lang 0.1.1 can suspend only one plan. Give it the steps up
+    /// through the first mutation, and resume the tail by fetch id ourselves.
+    fn execute(&mut self, mut plan: Plan, form: Option<String>) {
+        let tail = plan
+            .steps
+            .iter()
+            .position(|step| matches!(step, openui_lang::Step::Run { mutation: true, .. }))
+            .map(|index| plan.steps.split_off(index + 1))
+            .unwrap_or_default();
+
+        // Request the snapshot at each event step. Passing a form to the
+        // runtime loses bindings once the form has any unbound fields.
+        let mut effects = self.runtime.act("", None, Some(&plan));
+        for effect in &mut effects {
+            if let Effect::Event(event) = effect
+                && let Some(scope) = &form
+            {
+                event.form_name = Some(scope.clone());
+                event.form_state = self.form_state(scope, &event.form_state);
+            }
+        }
+        if !tail.is_empty()
+            && let Some(Effect::Fetch {
+                id, mutation: true, ..
+            }) = effects.last()
+        {
+            self.continuations.insert(*id, (Plan { steps: tail }, form));
+        }
+        self.run(effects);
+    }
+
+    fn form_state(&self, scope: &str, snapshot: &Value) -> Value {
+        let mut state = Map::new();
+        let mut local = Map::new();
+        if let Value::Map(page) = snapshot {
+            for field in self
+                .mount
+                .fields
+                .values()
+                .filter(|field| field.address.scope.as_deref() == Some(scope))
+            {
+                if let Some(name) = &field.binding {
+                    if let Some(value) = page.get(name) {
+                        state.insert(name.clone(), value.clone());
+                    }
+                } else if let Some(Value::Map(fields)) = page.get(scope)
+                    && let Some(value) = fields.get(&field.address.name)
+                {
+                    local.insert(field.address.name.clone(), value.clone());
+                }
+            }
+        }
+        if !local.is_empty() {
+            state.insert(scope.to_owned(), Value::Map(local));
+        }
+        Value::Map(state)
     }
 }
 

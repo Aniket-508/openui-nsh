@@ -319,3 +319,87 @@ fn presses_wait_for_the_stream_to_finish() {
     assert!(s.press("b"));
     assert_eq!(s.drain_events().len(), 1);
 }
+
+#[test]
+fn mixed_form_includes_only_its_fields_at_each_event_step() {
+    let mut s = init();
+    assert!(s.replace(r#"root = Stack([outside, form])
+outside = Input("outside")
+form = Form("signup", Buttons([send]), [FormControl("Name", nameInput), FormControl("City", cityInput)])
+nameInput = Input("name", null, null, null, $name)
+cityInput = Input("city")
+send = Button("Send", Action([@ToAssistant("first"), @Set($name, "Bob"), @ToAssistant("last")]))"#));
+    assert!(s.edit("outside", "other data"));
+    assert!(s.edit("nameInput", "Ada"));
+    assert!(s.press("send"));
+    let events = s.drain_events();
+    assert_eq!(events[0].form_state, json!({"$name":"Ada"}));
+    assert_eq!(events[1].form_state, json!({"$name":"Bob"}));
+    assert!(s.edit("cityInput", "Pune"));
+    assert!(s.press("send"));
+    assert_eq!(
+        s.drain_events()[0].form_state,
+        json!({"$name":"Bob","signup":{"city":{"value":"Pune","componentType":"input"}}})
+    );
+}
+
+#[test]
+fn mutation_plans_resume_independently() {
+    for (order, fail_first) in [([0, 1], false), ([1, 0], false), ([0, 1], true)] {
+        let mut s = init();
+        s.configure_tools(["create", "archive"]);
+        assert!(s.replace(
+            r#"root = Stack([a,b])
+a = Button("Create", Action([@Run(createJob), @ToAssistant("created")]))
+b = Button("Archive", Action([@Run(archiveJob), @ToAssistant("archived")]))
+createJob = Mutation("create", {})
+archiveJob = Mutation("archive", {})"#
+        ));
+        assert!(s.press("a") && s.press("b"));
+        let calls = s.drain_tools();
+        for i in order {
+            let failed = fail_first && i == 0;
+            let result = if failed {
+                Err("failed".into())
+            } else {
+                Ok(json!(true))
+            };
+            assert!(s.complete_tool(calls[i].id, result));
+            let events = s.drain_events();
+            if failed {
+                assert!(events.is_empty());
+            } else {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].human_friendly_message, ["created", "archived"][i]);
+            }
+        }
+    }
+}
+
+#[test]
+fn null_variant_uses_primary_validation() {
+    for variant in ["", ", null", ", null, \"destructive\"", ", \"primary\""] {
+        let mut s = init();
+        assert!(s.replace(&format!(r#"root = Stack([form])
+form = Form("signup", Buttons([send]), [FormControl("Name", Input("name", null, null, {{required:true}}))])
+send = Button("Send", @ToAssistant("OK"){variant})"#)));
+        assert!(s.diagnostics().is_empty());
+        assert!(s.press("send"));
+        assert!(s.drain_events().is_empty());
+    }
+}
+
+#[test]
+fn regenerated_content_drops_discarded_defaults_but_keeps_edits() {
+    let mut s = init();
+    let id = s.begin();
+    assert!(s.push(id,"]]>openui:content\nroot = Stack([nameInput])\n$old = 1\nnameInput = Input(\"name\", null, null, null, $name)\n"));
+    assert!(s.edit("nameInput", "Ada"));
+    assert!(s.push(
+        id,
+        "]]>openui:content\nroot = Stack([TextContent($name)])\n"
+    ));
+    assert!(s.finish(id));
+    assert_eq!(s.state("$old"), None);
+    assert_eq!(s.state("$name").and_then(Value::as_str), Some("Ada"));
+}

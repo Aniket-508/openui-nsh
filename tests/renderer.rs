@@ -27,7 +27,10 @@ fn from_source(source: &str) -> Renderer {
 
 #[component]
 fn Signup() -> impl IntoElement {
-    let r = from_source(include_str!("../examples/signup.oui"));
+    let r = from_source(
+        &include_str!("../examples/signup.oui")
+            .replace("[submitBtn,", "[Button(\"Disabled\"), submitBtn,"),
+    );
     let receipt = signal(String::new());
     effect(move || {
         for event in r.drain_events() {
@@ -145,7 +148,7 @@ fn radio_checkbox_and_switch_write_their_bindings() {
 #[component]
 fn Sections() -> impl IntoElement {
     render(from_source(
-        r#"root = Stack([faq, note])
+        r#"root = Stack([faq, note, Callout("info", "Hidden", "Body", false)])
 $shown = true
 faq = Accordion([AccordionItem("a", "First", [TextContent("Alpha body")]), AccordionItem("b", "Second", [TextContent("Beta body")])])
 note = Callout("info", "Heads up", "Dismiss me when done", $shown)"#,
@@ -162,6 +165,7 @@ fn accordion_opens_one_section_and_callout_dismisses() {
     assert!(!app.shows("Alpha body"));
     app.press("Second").unwrap();
     assert!(!app.shows("Beta body"));
+    assert!(!app.shows("Hidden"));
     app.wait_for("Heads up").unwrap();
     app.press("role:button[Dismiss]").unwrap();
     assert!(!app.shows("Heads up"));

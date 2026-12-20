@@ -5,7 +5,7 @@ use crate::{
 };
 use indexmap::IndexMap;
 use openui_lang::{
-    Element, Map, Problem, Stream, Value,
+    Element, Map, Plan, Problem, Stream, Value,
     parse::Parsed,
     problem::Source,
     runtime::{Effect, Event, Runtime},
@@ -13,7 +13,7 @@ use openui_lang::{
 use serde::Serialize;
 use serde_json::{Value as Json, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -148,6 +148,8 @@ pub struct RenderSession {
     /// Streamed text before decoding stored-message markers (spec §1.2).
     raw: String,
     tools: Tools,
+    // Only the steps after a successful mutation, keyed by runtime fetch id.
+    continuations: HashMap<u64, (Plan, Option<String>)>,
     /// The host's first and latest `tick`. The session never reads the
     /// clock itself, because `Instant::now` panics on `wasm32-unknown-unknown`.
     clock: Option<(Instant, Instant)>,
@@ -178,6 +180,7 @@ impl RenderSession {
             mount: Mount::default(),
             raw: String::new(),
             tools: Tools::default(),
+            continuations: HashMap::new(),
             clock: None,
             events: vec![],
             issues: vec![],
@@ -259,12 +262,14 @@ impl RenderSession {
     fn detach(&mut self) {
         self.generation = fresh();
         self.tools.reset();
+        self.continuations.clear();
         self.events.clear();
         self.action_issue = None;
     }
     /// A fresh runtime: no tool results or suspended plans. `keep` carries
     /// over what the user changed.
     fn reset_runtime(&mut self, keep: bool) {
+        self.continuations.clear();
         let mut runtime = Runtime::new(self.views.parser().clone());
         if keep {
             runtime.restore(&self.runtime.store().changed(), IndexMap::new());
@@ -334,6 +339,17 @@ impl RenderSession {
             }
             self.stream.set(&decoded.program, end, self.views.parser())
         };
+        // The runtime initializes new defaults but retains removed ones.
+        // A regenerated response must carry over only actual edits.
+        if self
+            .runtime
+            .parsed()
+            .state
+            .keys()
+            .any(|k| !parsed.state.contains_key(k))
+        {
+            self.reset_runtime(true);
+        }
         self.set_program(parsed);
         true
     }
@@ -471,6 +487,7 @@ impl RenderSession {
                     mutation,
                 } => {
                     if let Err(error) = self.tools.submit(id, statement, tool, &args, mutation) {
+                        self.continuations.remove(&id);
                         let now = self.clock();
                         effects.extend(self.runtime.deliver(id, Err(error), now));
                     }

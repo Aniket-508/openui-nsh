@@ -72,6 +72,7 @@ impl Read for Value {
 pub(crate) fn string<'a>(e: &'a Element, name: &str) -> &'a str {
     e.props
         .get(name)
+        .filter(|value| !value.is_null())
         .or_else(|| Kind::from_name(&e.name)?.default_value(name))
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -267,7 +268,6 @@ impl Field {
 pub(crate) struct Button {
     pub scope: Option<String>,
     pub validates: bool,
-    pub label: String,
     pub plan: Option<Plan>,
 }
 #[derive(Default)]
@@ -334,7 +334,7 @@ impl Mount {
                 // before an action that leaves the page or changes data.
                 let validates = scope.is_some()
                     && string(e, "variant") == "primary"
-                    && plan.as_ref().is_none_or(|plan| {
+                    && plan.as_ref().is_some_and(|plan| {
                         plan.steps.iter().any(|s| {
                             matches!(
                                 s,
@@ -344,12 +344,12 @@ impl Mount {
                             )
                         })
                     });
-                self.press(key, scope, validates, string(e, "label"), plan);
+                self.press(key, scope, validates, plan);
                 &[]
             }
             Some(Kind::ListItem) => {
                 if let Some(plan) = plan(e, "action") {
-                    self.press(key, None, false, string(e, "title"), Some(plan));
+                    self.press(key, None, false, Some(plan));
                 }
                 &[]
             }
@@ -360,7 +360,7 @@ impl Mount {
                     context: None,
                 };
                 let plan = Plan { steps: vec![say] };
-                self.press(key, None, false, message, Some(plan));
+                self.press(key, None, false, Some(plan));
                 &[]
             }
             Some(
@@ -441,20 +441,12 @@ impl Mount {
             }
         }
     }
-    fn press(
-        &mut self,
-        key: Key,
-        scope: Option<&str>,
-        validates: bool,
-        label: &str,
-        plan: Option<Plan>,
-    ) {
+    fn press(&mut self, key: Key, scope: Option<&str>, validates: bool, plan: Option<Plan>) {
         self.buttons.insert(
             key,
             Button {
                 scope: scope.map(str::to_owned),
                 validates,
-                label: label.to_owned(),
                 plan,
             },
         );

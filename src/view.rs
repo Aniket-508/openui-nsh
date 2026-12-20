@@ -981,7 +981,7 @@ impl Tree {
                             None => e.props.get("visible"),
                         }
                         .and_then(Read::bool);
-                        if bound.is_some() && shown != Some(true) {
+                        if !shown.unwrap_or(bound.is_none()) {
                             return None;
                         }
                         Some(callout(e, bound.filter(|_| s.active()), r))

@@ -193,14 +193,23 @@ impl Tree {
         let r = self.r;
         let Some(kind) = kind else {
             let library = self.library;
-            // Custom controls subscribe through ControlHandle, so mount once like built-in fields.
+            // Custom controls read value/disabled/error via ControlHandle; rebuild only when
+            // non-value configuration (name, rules) changes so edits keep widget state and focus.
             if r.peek(|s| s.mount.fields.contains_key(&key)) {
-                let widget =
-                    item.with_untracked(|row| library.with(|l| l.draw(row.e(), row.key, r)));
+                let config = computed(move || {
+                    item.with(|row| {
+                        let e = row.e();
+                        (e.props.get("name").cloned(), e.props.get("rules").cloned())
+                    })
+                });
                 let widget = view()
                     .test_id(&id)
                     .min_w(px(0.))
-                    .child(widget)
+                    .child(dynamic(move || {
+                        config.with(|_| {
+                            item.with_untracked(|row| library.with(|l| l.draw(row.e(), row.key, r)))
+                        })
+                    }))
                     .into_element();
                 return self.with_error(key, widget);
             }

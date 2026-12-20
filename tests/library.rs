@@ -166,20 +166,33 @@ fn Feedback() -> impl IntoElement {
     let count = builds.clone();
     let mut library = Library::default();
     library
-        .register_control::<f64, _>("Rating", "Score", move |_, rating| {
+        .register_control::<f64, _>("Rating", "Score", move |props, rating| {
             let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let max = match props.get("rules") {
+                Some(openui_nsh::Value::Map(m)) => match m.get("max") {
+                    Some(openui_nsh::Value::Num(n)) => *n,
+                    _ => 5.0,
+                },
+                _ => 5.0,
+            };
             nsh_base::button()
                 .disabled(move || rating.disabled())
                 .child(text(move || {
-                    format!("Rate {} (mount {n})", rating.value().unwrap_or_default())
+                    format!(
+                        "Rate {}/{max} (mount {n})",
+                        rating.value().unwrap_or_default()
+                    )
                 }))
                 .on_press(move || assert!(rating.set(5.0)))
         })
         .unwrap();
     let r = Renderer::new(library);
-    assert!(r.set_source(r#"root = Stack([form])
-form = Form("review", Buttons([send]), [FormControl("Score", Rating("score", $stars, {required:true}))])
-send = Button("Submit", @ToAssistant("sent"))"#));
+    assert!(r.set_source(
+        r#"root = Stack([form])
+form = Form("review", Buttons([send]), [FormControl("Score", stars)])
+stars = Rating("score", $stars, {required:true, max:5})
+send = Button("Submit", @ToAssistant("sent"))"#
+    ));
     assert!(r.diagnostics().is_empty(), "{:?}", r.diagnostics());
     let sent = signal(false);
     effect(move || {
@@ -190,6 +203,11 @@ send = Button("Submit", @ToAssistant("sent"))"#));
     });
     view()
         .child(render(r))
+        .child(nsh_base::button().child("Expand").on_press(move || {
+            assert!(r.update(|s| {
+                s.apply_patch("stars = Rating(\"score\", $stars, {required:true, max:10})")
+            }));
+        }))
         .child(when(move || sent.get(), || text("Submitted")))
 }
 
@@ -198,9 +216,11 @@ fn native_custom_control_edits_the_form_binding() {
     let mut app = start::<Feedback>();
     app.press("Submit").unwrap();
     app.wait_for("This field is required").unwrap();
-    app.press("Rate 0 (mount 1)").unwrap();
-    app.wait_for("Rate 5 (mount 1)").unwrap();
+    app.press("Rate 0/5 (mount 1)").unwrap();
+    app.wait_for("Rate 5/5 (mount 1)").unwrap();
     assert!(!app.shows("This field is required"));
+    app.press("Expand").unwrap();
+    app.wait_for("Rate 5/10 (mount 2)").unwrap();
     app.press("Submit").unwrap();
     app.wait_for("Submitted").unwrap();
 }

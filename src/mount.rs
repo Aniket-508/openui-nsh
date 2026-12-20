@@ -209,7 +209,7 @@ pub(crate) struct Address {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Control {
     Input,
     TextArea,
@@ -217,6 +217,7 @@ pub(crate) enum Control {
     Radio,
     CheckBoxes,
     Switches,
+    Custom(&'static crate::Type),
 }
 impl Control {
     fn of(kind: Kind) -> Option<Self> {
@@ -242,6 +243,7 @@ impl Control {
             Self::Radio => "radio",
             Self::CheckBoxes => "checkbox",
             Self::Switches => "switch",
+            Self::Custom(_) => "custom",
         }
     }
 }
@@ -249,7 +251,7 @@ impl Control {
 pub(crate) struct Field {
     pub address: Address,
     pub binding: Option<String>,
-    /// A string, or an object of booleans for toggle groups.
+    /// A scalar, or an object of booleans for toggle groups.
     pub value: Json,
     pub rules: Vec<Rule>,
     pub error: Option<String>,
@@ -390,6 +392,13 @@ impl Mount {
                 self.mount_field(key, field, cx.previous);
                 &["items"]
             }
+            None => {
+                if let Some(ty) = cx.library.control_type(&e.name) {
+                    let field = field(e, Control::Custom(ty), scope, cx.runtime);
+                    self.mount_field(key, field, cx.previous);
+                }
+                &[]
+            }
             Some(Kind::Tabs | Kind::Accordion) => {
                 let values = || {
                     items(e, "items")
@@ -509,11 +518,17 @@ fn field(e: &Element, control: Control, scope: Option<&str>, runtime: &Runtime) 
         Control::Radio => ("RadioItem", "value"),
         Control::CheckBoxes => ("CheckBoxItem", "name"),
         Control::Switches => ("SwitchItem", "name"),
-        Control::Input | Control::TextArea => ("", ""),
+        Control::Input | Control::TextArea | Control::Custom(_) => ("", ""),
     };
     let entries = || items(e, "items").filter(move |i| i.name == item);
     let options = entries().map(|i| string(i, option).to_owned()).collect();
-    let value = if control.toggles() {
+    let value = if let Control::Custom(ty) = control {
+        current
+            .as_ref()
+            .map(Value::to_json)
+            .filter(|value| crate::registry::matches_value(ty, value))
+            .unwrap_or_default()
+    } else if control.toggles() {
         let mut map = JsonMap::new();
         for i in entries() {
             let name = string(i, "name");

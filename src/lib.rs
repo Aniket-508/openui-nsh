@@ -27,6 +27,7 @@
 
 mod catalog;
 mod component;
+mod control;
 pub mod history;
 mod mount;
 mod registry;
@@ -40,6 +41,9 @@ mod tools;
 mod view;
 
 pub use component::{ComponentDef, Param, Type};
+#[cfg(feature = "native")]
+pub use control::ControlHandle;
+pub use control::ControlValue;
 #[cfg(feature = "native")]
 pub use nsh_base;
 #[cfg(feature = "native")]

@@ -12,12 +12,13 @@ use serde_json::Value as Json;
 use std::sync::{Arc, LazyLock};
 
 #[cfg(feature = "native")]
-type Draw = dyn Fn(Props<'_>) -> AnyElement + Send + Sync;
+type Draw = dyn Fn(Props<'_>, crate::Renderer) -> AnyElement + Send + Sync;
 
 /// Collect custom definitions before compiling the parser and slot rules once.
 #[derive(Default, Clone)]
 pub struct LibraryBuilder {
     custom: Vec<ComponentDef>,
+    controls: std::collections::HashMap<String, &'static Type>,
     #[cfg(feature = "native")]
     views: indexmap::IndexMap<String, Arc<Draw>>,
 }
@@ -195,6 +196,38 @@ impl Library {
         Ok(())
     }
 
+    /// Register a form control with signature `Name(name, value?, rules?)`.
+    /// The value can bind to a variable. Use the handle inside NSH callbacks.
+    ///
+    /// ```
+    /// use openui_nsh::{Library, nsh_core::prelude::*, nsh_base::button};
+    /// let mut library = Library::default();
+    /// library.register_control::<f64, _>("Rating", "Rate from 1 to 5", |_, rating| {
+    ///     button().disabled(move || rating.disabled())
+    ///         .child(text(move || format!("Rating {}", rating.value().unwrap_or(0.0))))
+    ///         .on_press(move || {
+    ///             let next = rating.value().unwrap_or(0.0) % 5.0 + 1.0;
+    ///             let _ = rating.set(next);
+    ///         })
+    /// }).unwrap();
+    /// ```
+    #[cfg(feature = "native")]
+    pub fn register_control<T: crate::ControlValue, E: IntoElement>(
+        &mut self,
+        name: &str,
+        description: &str,
+        view: impl Fn(Props<'_>, crate::ControlHandle<T>) -> E + Send + Sync + 'static,
+    ) -> Result<(), RegistrationError> {
+        let mut builder = self.to_builder()?;
+        builder.register_control(name, description, view)?;
+        *self = builder.build();
+        Ok(())
+    }
+
+    pub(crate) fn control_type(&self, name: &str) -> Option<&'static Type> {
+        self.0.builder.as_ref()?.controls.get(name).copied()
+    }
+
     /// The LibrarySpec id, shared by every library.
     pub fn id(&self) -> &str {
         &self.0.parser.id
@@ -229,7 +262,12 @@ impl Library {
     }
 
     #[cfg(feature = "native")]
-    pub(crate) fn draw(&self, element: &Element, key: Key) -> Option<AnyElement> {
+    pub(crate) fn draw(
+        &self,
+        element: &Element,
+        key: Key,
+        renderer: crate::Renderer,
+    ) -> Option<AnyElement> {
         let draw = self.0.builder.as_ref()?.views.get(&element.name)?;
         let definition = self.0.parser.component(&element.name)?;
         let props = Props {
@@ -239,14 +277,13 @@ impl Library {
         };
         // Generated content must not crash the host, including a view that panics.
         Some(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(props))).unwrap_or_else(
-                |_| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(props, renderer)))
+                .unwrap_or_else(|_| {
                     text(format!("{} failed to render", element.name))
                         .text_sm()
                         .text_color(|| theme().destructive)
                         .into_element()
-                },
-            ),
+                }),
         )
     }
 }
@@ -254,7 +291,13 @@ impl Library {
 impl LibraryBuilder {
     /// Add a data component for schema export and headless evaluation.
     pub fn define(&mut self, def: ComponentDef) -> Result<(), RegistrationError> {
-        let name = def.name();
+        self.check_name(def.name())?;
+        validate(def.params())?;
+        self.custom.push(def);
+        Ok(())
+    }
+
+    fn check_name(&self, name: &str) -> Result<(), RegistrationError> {
         let invalid = |why| Err(RegistrationError::Name(name.to_owned(), why));
         if !is_identifier(name) || !name.starts_with(|c: char| c.is_ascii_uppercase()) {
             return invalid("expected an identifier starting with an uppercase letter");
@@ -266,8 +309,40 @@ impl LibraryBuilder {
         {
             return invalid("already defined");
         }
-        validate(def.params())?;
+        Ok(())
+    }
+
+    /// Define a typed form control for schema export or headless use.
+    pub fn define_control<T: crate::ControlValue>(
+        &mut self,
+        name: &str,
+        description: &str,
+    ) -> Result<(), RegistrationError> {
+        self.check_name(name)?;
+        let def = ComponentDef::new(name, description)
+            .param(Param::required("name", Type::String))
+            .param(Param::optional("value", T::TYPE.clone()).bindable())
+            .param(catalog::rules());
+        self.controls.insert(name.to_owned(), T::TYPE);
         self.custom.push(def);
+        Ok(())
+    }
+
+    /// Register a typed native control in this batch.
+    #[cfg(feature = "native")]
+    pub fn register_control<T: crate::ControlValue, E: IntoElement>(
+        &mut self,
+        name: &str,
+        description: &str,
+        view: impl Fn(Props<'_>, crate::ControlHandle<T>) -> E + Send + Sync + 'static,
+    ) -> Result<(), RegistrationError> {
+        self.define_control::<T>(name, description)?;
+        self.views.insert(
+            name.to_owned(),
+            Arc::new(move |props, r| {
+                view(props, crate::ControlHandle::new(r, props.key)).into_element()
+            }),
+        );
         Ok(())
     }
 
@@ -281,7 +356,7 @@ impl LibraryBuilder {
         let name = def.name().to_owned();
         self.define(def)?;
         self.views
-            .insert(name, Arc::new(move |props| view(props).into_element()));
+            .insert(name, Arc::new(move |props, _| view(props).into_element()));
         Ok(())
     }
 
@@ -350,7 +425,7 @@ fn supported(ty: &Type) -> bool {
     }
 }
 
-fn matches_value(ty: &Type, value: &Json) -> bool {
+pub(crate) fn matches_value(ty: &Type, value: &Json) -> bool {
     match ty {
         Type::String => value.is_string(),
         Type::Boolean => value.is_boolean(),

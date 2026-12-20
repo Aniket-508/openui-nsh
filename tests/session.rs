@@ -403,3 +403,38 @@ fn regenerated_content_drops_discarded_defaults_but_keeps_edits() {
     assert_eq!(s.state("$old"), None);
     assert_eq!(s.state("$name").and_then(Value::as_str), Some("Ada"));
 }
+
+#[test]
+fn typed_custom_fields_validate_and_round_trip_in_history() {
+    let mut builder = Library::builder();
+    builder.define_control::<f64>("Rating", "Score").unwrap();
+    builder.define_control::<bool>("Consent", "Agree").unwrap();
+    let library = builder.build();
+    let mut s = RenderSession::new(library.clone());
+    assert!(s.replace(r#"root = Stack([form])
+form = Form("feedback", Buttons([send]), [FormControl("Score", stars), FormControl("Consent", agree)])
+stars = Rating("score", $stars, {required:true, min:1, max:5})
+agree = Consent("share")
+send = Button("Submit", @ToAssistant("sent"))"#));
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    assert!(s.press("send"));
+    assert!(s.drain_events().is_empty());
+    assert!(!s.set_control("stars", true));
+    assert!(!s.edit("stars", "5"));
+    assert!(!s.set_control("stars", f64::NAN));
+    assert!(s.set_control("stars", 6.0));
+    assert!(s.press("send"));
+    assert!(s.drain_events().is_empty());
+    assert!(s.set_control("stars", 4.0));
+    assert!(s.set_control("agree", true));
+    let mut restored = RenderSession::new(library);
+    assert!(restored.load_message(&s.stored_message()));
+    assert!(restored.press("send"));
+    let event = restored.drain_events().pop().unwrap();
+    assert_eq!(event.form_state["$stars"].as_f64(), Some(4.0));
+    assert_eq!(event.form_state["feedback"]["share"]["value"], true);
+    let id = s.begin();
+    assert!(s.push(id, "root = Stack([stars])\nstars = Rating(\"score\")\n"));
+    assert!(s.cancel(id));
+    assert!(!s.set_control("stars", 2.0));
+}

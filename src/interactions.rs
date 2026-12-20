@@ -90,6 +90,33 @@ impl RenderSession {
         };
         self.edit_at(key, text)
     }
+    /// Write a custom control by statement name, checking its registered type.
+    #[must_use]
+    pub fn set_control<T: crate::ControlValue>(&mut self, statement: &str, value: T) -> bool {
+        let Some(&key) = self.mount.statements.get(statement) else {
+            return false;
+        };
+        self.set_control_at(key, value)
+    }
+
+    pub(crate) fn set_control_at<T: crate::ControlValue>(&mut self, key: Key, value: T) -> bool {
+        if !self.active()
+            || !self
+                .mount
+                .fields
+                .get(&key)
+                .is_some_and(|field| field.control == Control::Custom(T::TYPE))
+        {
+            return false;
+        }
+        let value = value.into();
+        if value.is_null() || value.as_str().is_some_and(|s| s.len() > MAX_SOURCE) {
+            return false;
+        }
+        self.store(key, Value::from_json(&value));
+        true
+    }
+
     /// Check or uncheck one item of a CheckBoxGroup or SwitchGroup by statement name.
     #[must_use]
     pub fn set_checked(&mut self, statement: &str, item: &str, checked: bool) -> bool {
@@ -105,6 +132,9 @@ impl RenderSession {
         let Some(field) = self.mount.fields.get(&key) else {
             return false;
         };
+        if matches!(field.control, Control::Custom(_)) {
+            return self.set_control_at(key, text.to_owned());
+        }
         let choice = matches!(field.control, Control::Select | Control::Radio);
         if field.control.toggles() || (choice && !field.options.iter().any(|v| v == text)) {
             return false;

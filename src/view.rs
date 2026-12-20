@@ -193,13 +193,18 @@ impl Tree {
         let r = self.r;
         let Some(kind) = kind else {
             let library = self.library;
-            return view()
+            let widget = view()
                 .test_id(&id)
                 .min_w(px(0.))
                 .child(dynamic(move || {
-                    item.with(|row| library.with(|l| l.draw(row.e(), row.key)))
+                    item.with(|row| library.with(|l| l.draw(row.e(), row.key, r)))
                 }))
                 .into_element();
+            return if r.peek(|s| s.mount.fields.contains_key(&key)) {
+                self.with_error(key, widget)
+            } else {
+                widget
+            };
         };
         // Display-only components rebuild from their row.
         let shown = |draw: fn(&OuiElement) -> AnyElement| {
@@ -463,9 +468,7 @@ impl Tree {
     }
 
     fn field(self, key: Key, item: Item, control: Option<Item>, kind: Kind) -> AnyElement {
-        let r = self.r;
         let name = move || control.map_or_else(|| prop(item, "name"), |c| prop(c, "label"));
-        let error = move || r.with(|s| s.mount.fields.get(&key).and_then(|f| f.error.clone()));
         let widget = match kind {
             Kind::Select => self.select(key, item, name),
             Kind::RadioGroup => self.radios(key, item, name),
@@ -474,6 +477,12 @@ impl Tree {
             }
             _ => self.editor(key, item, name, kind == Kind::TextArea),
         };
+        self.with_error(key, widget)
+    }
+
+    fn with_error(self, key: Key, widget: AnyElement) -> AnyElement {
+        let r = self.r;
+        let error = move || r.with(|s| s.mount.fields.get(&key).and_then(|f| f.error.clone()));
         view()
             .w_full()
             .gap(px(6.))

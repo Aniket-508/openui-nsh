@@ -159,3 +159,45 @@ fn batched_and_sequential_registrations_match() {
         .unwrap();
     assert_eq!(builder.build().spec_ref(), library().spec_ref());
 }
+
+#[component]
+fn Feedback() -> impl IntoElement {
+    let mut library = Library::default();
+    library
+        .register_control::<f64, _>("Rating", "Score", |_, rating| {
+            nsh_base::button()
+                .disabled(move || rating.disabled())
+                .child(text(move || {
+                    format!("Rate {}", rating.value().unwrap_or_default())
+                }))
+                .on_press(move || assert!(rating.set(5.0)))
+        })
+        .unwrap();
+    let r = Renderer::new(library);
+    assert!(r.set_source(r#"root = Stack([form])
+form = Form("review", Buttons([send]), [FormControl("Score", Rating("score", $stars, {required:true}))])
+send = Button("Submit", @ToAssistant("sent"))"#));
+    assert!(r.diagnostics().is_empty(), "{:?}", r.diagnostics());
+    let sent = signal(false);
+    effect(move || {
+        for event in r.drain_events() {
+            assert_eq!(event.form_state["$stars"].as_f64(), Some(5.0));
+            sent.set(true);
+        }
+    });
+    view()
+        .child(render(r))
+        .child(when(move || sent.get(), || text("Submitted")))
+}
+
+#[test]
+fn native_custom_control_edits_the_form_binding() {
+    let mut app = start::<Feedback>();
+    app.press("Submit").unwrap();
+    app.wait_for("This field is required").unwrap();
+    app.press("Rate 0").unwrap();
+    app.wait_for("Rate 5").unwrap();
+    assert!(!app.shows("This field is required"));
+    app.press("Submit").unwrap();
+    app.wait_for("Submitted").unwrap();
+}

@@ -20,10 +20,14 @@ categories = ["gui", "parser-implementations"]
 # Only what the crate needs to build; media and fixtures stay on GitHub.
 include = ["/src", "/examples", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
+[features]
+default = ["native"]
+native = ["dep:nsh-core", "dep:nsh-base"]
+
 [dependencies]
 openui-lang = "0.1.1"
-nsh-core = "0.9.0"
-nsh-base = { version = "0.9.0", default-features = false, features = ["plot"] }
+nsh-core = { version = "0.9.0", optional = true }
+nsh-base = { optional = true, version = "0.9.0", default-features = false, features = ["plot"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 url = "2"
@@ -47,3 +51,19 @@ nsh-platform-linux = { version = "0.9.0", default-features = false }
 [profile.dev]
 debug = 0
 incremental = false
+
+[[example]]
+name = "chat"
+required-features = ["native"]
+
+[[example]]
+name = "renderer"
+required-features = ["native"]
+
+[[test]]
+name = "renderer"
+required-features = ["native"]
+
+[[test]]
+name = "library"
+required-features = ["native"]

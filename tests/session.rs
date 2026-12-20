@@ -306,6 +306,17 @@ table = Table([Col("Name", rows.name), Col("Status", @Each(rows, "r", Tag(r.stat
 }
 
 #[test]
+fn actionless_buttons_are_disabled() {
+    let mut s = init();
+    assert!(s.replace(
+        r#"root = Stack([later])
+later = Button("Later")"#
+    ));
+    assert!(!s.press("later"));
+    assert!(s.drain_events().is_empty());
+}
+
+#[test]
 fn presses_wait_for_the_stream_to_finish() {
     let mut s = init();
     let id = s.begin();
@@ -318,4 +329,142 @@ fn presses_wait_for_the_stream_to_finish() {
     assert!(s.finish(id));
     assert!(s.press("b"));
     assert_eq!(s.drain_events().len(), 1);
+}
+
+#[test]
+fn mixed_form_includes_only_its_fields_at_each_event_step() {
+    let mut s = init();
+    assert!(s.replace(r#"root = Stack([outside, form])
+outside = Input("outside")
+form = Form("signup", Buttons([send]), [FormControl("Name", nameInput), FormControl("City", cityInput)])
+nameInput = Input("name", null, null, null, $name)
+cityInput = Input("city")
+send = Button("Send", Action([@ToAssistant("first"), @Set($name, "Bob"), @ToAssistant("last")]))"#));
+    assert!(s.edit("outside", "other data"));
+    assert!(s.edit("nameInput", "Ada"));
+    assert!(s.press("send"));
+    let events = s.drain_events();
+    assert_eq!(events[0].form_state, json!({"$name":"Ada"}));
+    assert_eq!(events[1].form_state, json!({"$name":"Bob"}));
+    assert!(s.edit("cityInput", "Pune"));
+    assert!(s.press("send"));
+    assert_eq!(
+        s.drain_events()[0].form_state,
+        json!({"$name":"Bob","signup":{"city":{"value":"Pune","componentType":"input"}}})
+    );
+}
+
+#[test]
+fn form_events_capture_the_fields_active_at_each_step() {
+    let mut s = init();
+    assert!(s.replace(r#"root = Stack([form])
+$showCity = false
+$name = "Ada"
+$city = "Pune"
+form = Form("signup", Buttons([send]), [$showCity ? cityField : nameField])
+nameField = FormControl("Name", Input("name", null, null, null, $name))
+cityField = FormControl("City", Input("city", null, null, null, $city))
+send = Button("Send", Action([@ToAssistant("first"), @Set($showCity, true), @ToAssistant("second"), @Reset($showCity), @ToAssistant("last")]))"#));
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    assert!(s.press("send"));
+    let events = s.drain_events();
+    assert_eq!(events[0].form_state, json!({"$name":"Ada"}));
+    assert_eq!(events[1].form_state, json!({"$city":"Pune"}));
+    assert_eq!(events[2].form_state, json!({"$name":"Ada"}));
+}
+
+#[test]
+fn mutation_plans_resume_independently() {
+    for (order, fail_first) in [([0, 1], false), ([1, 0], false), ([0, 1], true)] {
+        let mut s = init();
+        s.configure_tools(["create", "archive"]);
+        assert!(s.replace(
+            r#"root = Stack([a,b])
+a = Button("Create", Action([@Run(createJob), @ToAssistant("created")]))
+b = Button("Archive", Action([@Run(archiveJob), @ToAssistant("archived")]))
+createJob = Mutation("create", {})
+archiveJob = Mutation("archive", {})"#
+        ));
+        assert!(s.press("a") && s.press("b"));
+        let calls = s.drain_tools();
+        for i in order {
+            let failed = fail_first && i == 0;
+            let result = if failed {
+                Err("failed".into())
+            } else {
+                Ok(json!(true))
+            };
+            assert!(s.complete_tool(calls[i].id, result));
+            let events = s.drain_events();
+            if failed {
+                assert!(events.is_empty());
+            } else {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].human_friendly_message, ["created", "archived"][i]);
+            }
+        }
+    }
+}
+
+#[test]
+fn null_variant_uses_primary_validation() {
+    for variant in ["", ", null", ", null, \"destructive\"", ", \"primary\""] {
+        let mut s = init();
+        assert!(s.replace(&format!(r#"root = Stack([form])
+form = Form("signup", Buttons([send]), [FormControl("Name", Input("name", null, null, {{required:true}}))])
+send = Button("Send", @ToAssistant("OK"){variant})"#)));
+        assert!(s.diagnostics().is_empty());
+        assert!(s.press("send"));
+        assert!(s.drain_events().is_empty());
+    }
+}
+
+#[test]
+fn regenerated_content_drops_discarded_defaults_but_keeps_edits() {
+    let mut s = init();
+    let id = s.begin();
+    assert!(s.push(id,"]]>openui:content\nroot = Stack([nameInput])\n$old = 1\nnameInput = Input(\"name\", null, null, null, $name)\n"));
+    assert!(s.edit("nameInput", "Ada"));
+    assert!(s.push(
+        id,
+        "]]>openui:content\nroot = Stack([TextContent($name)])\n"
+    ));
+    assert!(s.finish(id));
+    assert_eq!(s.state("$old"), None);
+    assert_eq!(s.state("$name").and_then(Value::as_str), Some("Ada"));
+}
+
+#[test]
+fn typed_custom_fields_validate_and_round_trip_in_history() {
+    let mut builder = Library::builder();
+    builder.define_control::<f64>("Rating", "Score").unwrap();
+    builder.define_control::<bool>("Consent", "Agree").unwrap();
+    let library = builder.build();
+    let mut s = RenderSession::new(library.clone());
+    assert!(s.replace(r#"root = Stack([form])
+form = Form("feedback", Buttons([send]), [FormControl("Score", stars), FormControl("Consent", agree)])
+stars = Rating("score", $stars, {required:true, min:1, max:5})
+agree = Consent("share")
+send = Button("Submit", @ToAssistant("sent"))"#));
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    assert!(s.press("send"));
+    assert!(s.drain_events().is_empty());
+    assert!(!s.set_control("stars", true));
+    assert!(!s.edit("stars", "5"));
+    assert!(!s.set_control("stars", f64::NAN));
+    assert!(s.set_control("stars", 6.0));
+    assert!(s.press("send"));
+    assert!(s.drain_events().is_empty());
+    assert!(s.set_control("stars", 4.0));
+    assert!(s.set_control("agree", true));
+    let mut restored = RenderSession::new(library);
+    assert!(restored.load_message(&s.stored_message()));
+    assert!(restored.press("send"));
+    let event = restored.drain_events().pop().unwrap();
+    assert_eq!(event.form_state["$stars"].as_f64(), Some(4.0));
+    assert_eq!(event.form_state["feedback"]["share"]["value"], true);
+    let id = s.begin();
+    assert!(s.push(id, "root = Stack([stars])\nstars = Rating(\"score\")\n"));
+    assert!(s.cancel(id));
+    assert!(!s.set_control("stars", 2.0));
 }

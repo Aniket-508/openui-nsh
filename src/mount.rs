@@ -9,8 +9,10 @@ use serde_json::{Map as JsonMap, Value as Json};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
-    sync::Arc,
 };
+
+#[cfg(feature = "native")]
+use std::sync::Arc;
 
 /// Spec §8.1: components past this budget are hidden, not fatal.
 const LIMIT: usize = 4096;
@@ -72,6 +74,7 @@ impl Read for Value {
 pub(crate) fn string<'a>(e: &'a Element, name: &str) -> &'a str {
     e.props
         .get(name)
+        .filter(|value| !value.is_null())
         .or_else(|| Kind::from_name(&e.name)?.default_value(name))
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -85,27 +88,32 @@ pub(crate) fn binding<'a>(e: &'a Element, name: &str) -> Option<&'a str> {
     }
 }
 
-pub(crate) fn items<'a>(e: &'a Element, slot: &str) -> impl Iterator<Item = &'a Element> {
+fn values<'a>(e: &'a Element, slot: &str) -> &'a [Value] {
     e.props
         .get(slot)
-        .into_iter()
-        .flat_map(|v| v.list().unwrap_or(std::slice::from_ref(v)))
-        .filter_map(Read::element)
+        .map_or(&[], |v| v.list().unwrap_or(std::slice::from_ref(v)))
+}
+
+pub(crate) fn items<'a>(e: &'a Element, slot: &str) -> impl Iterator<Item = &'a Element> {
+    values(e, slot).iter().filter_map(Read::element)
 }
 
 fn identity(e: &Element) -> Option<&str> {
     e.statement
         .as_deref()
-        .or_else(|| match Kind::from_name(&e.name)? {
-            Kind::Input
-            | Kind::TextArea
-            | Kind::Select
-            | Kind::CheckBoxGroup
-            | Kind::RadioGroup
-            | Kind::SwitchGroup
-            | Kind::Form => Some(string(e, "name")),
-            Kind::FormControl => Some(string(e.props.get("input")?.element()?, "name")),
-            Kind::TabItem | Kind::AccordionItem => Some(string(e, "value")),
+        .or_else(|| match Kind::from_name(&e.name) {
+            Some(
+                Kind::Input
+                | Kind::TextArea
+                | Kind::Select
+                | Kind::CheckBoxGroup
+                | Kind::RadioGroup
+                | Kind::SwitchGroup
+                | Kind::Form,
+            ) => Some(string(e, "name")),
+            Some(Kind::FormControl) => Some(string(e.props.get("input")?.element()?, "name")),
+            Some(Kind::TabItem | Kind::AccordionItem) => Some(string(e, "value")),
+            None => e.props.get("name").and_then(Value::as_str),
             _ => None,
         })
 }
@@ -125,21 +133,30 @@ impl<'a> Node<'a> {
             e,
         }
     }
-    pub fn children(self, slot: &'static str) -> impl Iterator<Item = Self> {
+    // Keep the original index even if earlier entries are null or scalar.
+    fn children(self, slot: &'static str) -> impl Iterator<Item = (usize, Self)> {
         let mut counts = HashMap::new();
-        items(self.e, slot).map(move |e| {
-            let id = (e.name.as_str(), identity(e));
-            let count = counts.entry(id).or_insert(0usize);
-            let ordinal = *count;
-            *count += 1;
-            Self {
-                key: self.key.child((slot, id, ordinal)),
-                e,
-            }
-        })
+        values(self.e, slot)
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, value)| {
+                let e = value.element()?;
+                let id = (e.name.as_str(), identity(e));
+                let count = counts.entry(id).or_insert(0usize);
+                let ordinal = *count;
+                *count += 1;
+                Some((
+                    index,
+                    Self {
+                        key: self.key.child((slot, id, ordinal)),
+                        e,
+                    },
+                ))
+            })
     }
 }
 
+#[cfg(feature = "native")]
 /// An owned occurrence for NSH bindings: the shared evaluated tree plus the
 /// path to the element, so mounting never clones a subtree. NSH keeps each
 /// row's native controls alive by key and updates their props when it changes.
@@ -149,6 +166,7 @@ pub(crate) struct Row {
     tree: Arc<Element>,
     path: Arc<[(&'static str, usize)]>,
 }
+#[cfg(feature = "native")]
 impl Row {
     pub fn root(parent: Key, tree: Arc<Element>) -> Self {
         Self {
@@ -159,8 +177,8 @@ impl Row {
     }
     pub fn e(&self) -> &Element {
         self.path.iter().fold(&*self.tree, |e, &(slot, i)| {
-            items(e, slot)
-                .nth(i)
+            values(e, slot)[i]
+                .element()
                 .expect("a row's path stays inside its tree")
         })
     }
@@ -172,16 +190,14 @@ impl Row {
     }
     /// The rows of `slot`, in order, keyed as [`Node::children`] keys them.
     pub fn children(&self, slot: &'static str) -> impl Iterator<Item = Row> + '_ {
-        self.node()
-            .children(slot)
-            .enumerate()
-            .map(move |(i, child)| Row {
-                key: child.key,
-                tree: self.tree.clone(),
-                path: self.path.iter().copied().chain([(slot, i)]).collect(),
-            })
+        self.node().children(slot).map(move |(i, child)| Row {
+            key: child.key,
+            tree: self.tree.clone(),
+            path: self.path.iter().copied().chain([(slot, i)]).collect(),
+        })
     }
 }
+#[cfg(feature = "native")]
 impl PartialEq for Row {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
@@ -196,7 +212,7 @@ pub(crate) struct Address {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Control {
     Input,
     TextArea,
@@ -204,6 +220,7 @@ pub(crate) enum Control {
     Radio,
     CheckBoxes,
     Switches,
+    Custom(&'static crate::Type),
 }
 impl Control {
     fn of(kind: Kind) -> Option<Self> {
@@ -229,6 +246,7 @@ impl Control {
             Self::Radio => "radio",
             Self::CheckBoxes => "checkbox",
             Self::Switches => "switch",
+            Self::Custom(_) => "custom",
         }
     }
 }
@@ -236,7 +254,7 @@ impl Control {
 pub(crate) struct Field {
     pub address: Address,
     pub binding: Option<String>,
-    /// A string, or an object of booleans for toggle groups.
+    /// A scalar, or an object of booleans for toggle groups.
     pub value: Json,
     pub rules: Vec<Rule>,
     pub error: Option<String>,
@@ -245,9 +263,11 @@ pub(crate) struct Field {
     pub options: Vec<String>,
 }
 impl Field {
+    #[cfg(feature = "native")]
     pub fn text(&self) -> &str {
         self.value.as_str().unwrap_or_default()
     }
+    #[cfg(feature = "native")]
     pub fn checked(&self, item: &str) -> bool {
         self.value.get(item).and_then(Json::as_bool) == Some(true)
     }
@@ -267,8 +287,7 @@ impl Field {
 pub(crate) struct Button {
     pub scope: Option<String>,
     pub validates: bool,
-    pub label: String,
-    pub plan: Option<Plan>,
+    pub plan: Plan,
 }
 #[derive(Default)]
 pub(crate) struct Mount {
@@ -329,27 +348,27 @@ impl Mount {
             Some(Kind::FormControl) => &["input"],
             Some(Kind::Buttons) => &["buttons"],
             Some(Kind::Button) => {
-                let plan = plan(e, "action").or_else(|| plan(e, "share"));
+                let Some(plan) = plan(e, "action").or_else(|| plan(e, "share")) else {
+                    return;
+                };
                 // Upstream react-ui: inside a form, a primary button validates
                 // before an action that leaves the page or changes data.
                 let validates = scope.is_some()
                     && string(e, "variant") == "primary"
-                    && plan.as_ref().is_none_or(|plan| {
-                        plan.steps.iter().any(|s| {
-                            matches!(
-                                s,
-                                Step::ToAssistant { .. }
-                                    | Step::Custom { .. }
-                                    | Step::Run { mutation: true, .. }
-                            )
-                        })
+                    && plan.steps.iter().any(|s| {
+                        matches!(
+                            s,
+                            Step::ToAssistant { .. }
+                                | Step::Custom { .. }
+                                | Step::Run { mutation: true, .. }
+                        )
                     });
-                self.press(key, scope, validates, string(e, "label"), plan);
+                self.press(key, scope, validates, plan);
                 &[]
             }
             Some(Kind::ListItem) => {
                 if let Some(plan) = plan(e, "action") {
-                    self.press(key, None, false, string(e, "title"), Some(plan));
+                    self.press(key, None, false, plan);
                 }
                 &[]
             }
@@ -360,7 +379,7 @@ impl Mount {
                     context: None,
                 };
                 let plan = Plan { steps: vec![say] };
-                self.press(key, None, false, message, Some(plan));
+                self.press(key, None, false, plan);
                 &[]
             }
             Some(
@@ -375,6 +394,13 @@ impl Mount {
                 let field = field(e, control, scope, cx.runtime);
                 self.mount_field(key, field, cx.previous);
                 &["items"]
+            }
+            None => {
+                if let Some(ty) = cx.library.control_type(&e.name) {
+                    let field = field(e, Control::Custom(ty), scope, cx.runtime);
+                    self.mount_field(key, field, cx.previous);
+                }
+                &[]
             }
             Some(Kind::Tabs | Kind::Accordion) => {
                 let values = || {
@@ -423,7 +449,7 @@ impl Mount {
             _ => &[],
         };
         for &slot in slots {
-            for child in node.children(slot) {
+            for (_, child) in node.children(slot) {
                 if !cx.library.accepts(&e.name, slot, &child.e.name) {
                     self.reject(child, "Component not allowed in this slot");
                     continue;
@@ -441,20 +467,12 @@ impl Mount {
             }
         }
     }
-    fn press(
-        &mut self,
-        key: Key,
-        scope: Option<&str>,
-        validates: bool,
-        label: &str,
-        plan: Option<Plan>,
-    ) {
+    fn press(&mut self, key: Key, scope: Option<&str>, validates: bool, plan: Plan) {
         self.buttons.insert(
             key,
             Button {
                 scope: scope.map(str::to_owned),
                 validates,
-                label: label.to_owned(),
                 plan,
             },
         );
@@ -503,11 +521,17 @@ fn field(e: &Element, control: Control, scope: Option<&str>, runtime: &Runtime) 
         Control::Radio => ("RadioItem", "value"),
         Control::CheckBoxes => ("CheckBoxItem", "name"),
         Control::Switches => ("SwitchItem", "name"),
-        Control::Input | Control::TextArea => ("", ""),
+        Control::Input | Control::TextArea | Control::Custom(_) => ("", ""),
     };
     let entries = || items(e, "items").filter(move |i| i.name == item);
     let options = entries().map(|i| string(i, option).to_owned()).collect();
-    let value = if control.toggles() {
+    let value = if let Control::Custom(ty) = control {
+        current
+            .as_ref()
+            .map(Value::to_json)
+            .filter(|value| crate::registry::matches_value(ty, value))
+            .unwrap_or_default()
+    } else if control.toggles() {
         let mut map = JsonMap::new();
         for i in entries() {
             let name = string(i, "name");

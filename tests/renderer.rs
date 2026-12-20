@@ -27,7 +27,10 @@ fn from_source(source: &str) -> Renderer {
 
 #[component]
 fn Signup() -> impl IntoElement {
-    let r = from_source(include_str!("../examples/signup.oui"));
+    let r = from_source(
+        &include_str!("../examples/signup.oui")
+            .replace("[submitBtn,", "[Button(\"Disabled\"), submitBtn,"),
+    );
     let receipt = signal(String::new());
     effect(move || {
         for event in r.drain_events() {
@@ -145,7 +148,7 @@ fn radio_checkbox_and_switch_write_their_bindings() {
 #[component]
 fn Sections() -> impl IntoElement {
     render(from_source(
-        r#"root = Stack([faq, note])
+        r#"root = Stack([faq, note, Callout("info", "Hidden", "Body", false)])
 $shown = true
 faq = Accordion([AccordionItem("a", "First", [TextContent("Alpha body")]), AccordionItem("b", "Second", [TextContent("Beta body")])])
 note = Callout("info", "Heads up", "Dismiss me when done", $shown)"#,
@@ -162,6 +165,7 @@ fn accordion_opens_one_section_and_callout_dismisses() {
     assert!(!app.shows("Alpha body"));
     app.press("Second").unwrap();
     assert!(!app.shows("Beta body"));
+    assert!(!app.shows("Hidden"));
     app.wait_for("Heads up").unwrap();
     app.press("role:button[Dismiss]").unwrap();
     assert!(!app.shows("Heads up"));
@@ -203,4 +207,79 @@ fn showcase_renders_every_component_family() {
     app.wait_for("Release banner").unwrap();
     app.press("Draft the announcement").unwrap();
     app.wait_for("Draft the announcement").unwrap();
+}
+
+#[component]
+fn Batched() -> impl IntoElement {
+    let r = Renderer::new(Library::default());
+    let old = r.stream();
+    assert!(old.push("old"));
+    let writer = r.stream();
+    assert!(!old.push("stale"));
+    assert!(!old.finish());
+    assert!(!old.cancel());
+    assert!(writer.push("root = Stack([title, extra])\n"));
+    assert!(writer.push("title = TextContent(\"First frame\")\n"));
+    assert!(r.with(|s| s.source().is_empty()));
+    view()
+        .child(render(r))
+        .child(button().child("Done").on_press(move || {
+            assert!(writer.push("extra = TextContent(\"Last frame\")"));
+            assert!(writer.finish());
+            assert!(!writer.push("late"));
+            assert!(r.diagnostics().is_empty());
+        }))
+}
+
+#[test]
+fn stream_handle_batches_until_frame_and_finishes_synchronously() {
+    let mut app = start::<Batched>();
+    app.wait_for("First frame").unwrap();
+    app.press("Done").unwrap();
+    app.wait_for("Last frame").unwrap();
+}
+
+#[component]
+fn Idle() -> impl IntoElement {
+    let r = from_source("root = Stack([send])\nsend = Button(\"Send\", @ToAssistant(\"done\"))");
+    let events = signal(0);
+    let tools = signal(0);
+    let diagnostics = signal(0);
+    effect(move || {
+        r.drain_events();
+        events.update(|n| *n += 1);
+    });
+    effect(move || {
+        r.drain_tools();
+        tools.update(|n| *n += 1);
+    });
+    effect(move || {
+        r.diagnostics();
+        diagnostics.update(|n| *n += 1);
+    });
+    view()
+        .child(render(r))
+        .child(button().child("Tick").on_press(move || {
+            for _ in 0..100 {
+                r.update(|s| s.tick(std::time::Instant::now()));
+            }
+        }))
+        .child(text(move || {
+            format!(
+                "checks {} {} {}",
+                events.get(),
+                tools.get(),
+                diagnostics.get()
+            )
+        }))
+}
+
+#[test]
+fn idle_ticks_do_not_notify_host_effects() {
+    let mut app = start::<Idle>();
+    app.wait_for("checks 1 1 1").unwrap();
+    app.press("Tick").unwrap();
+    assert!(app.shows("checks 1 1 1"));
+    app.press("Send").unwrap();
+    app.wait_for("checks 2 1 1").unwrap();
 }

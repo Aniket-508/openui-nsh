@@ -1,21 +1,34 @@
-use crate::{ComponentDef, Param, Type, catalog, mount::Key};
+#[cfg(feature = "native")]
+use crate::mount::Key;
+use crate::{ComponentDef, Param, Type, catalog};
+#[cfg(feature = "native")]
 use nsh_base::theme;
+#[cfg(feature = "native")]
 use nsh_core::prelude::*;
-use openui_lang::{
-    Element, Value,
-    library::{Component, is_builtin, is_reserved},
-};
+use openui_lang::library::{is_builtin, is_reserved};
+#[cfg(feature = "native")]
+use openui_lang::{Element, Value, library::Component};
 use serde_json::Value as Json;
 use std::sync::{Arc, LazyLock};
 
-type Draw = dyn Fn(Props<'_>) -> AnyElement + Send + Sync;
+#[cfg(feature = "native")]
+type Draw = dyn Fn(Props<'_>, crate::Renderer) -> AnyElement + Send + Sync;
 
-#[derive(Clone)]
-struct Registry {
+/// Collect custom definitions before compiling the parser and slot rules once.
+#[derive(Default, Clone)]
+pub struct LibraryBuilder {
     custom: Vec<ComponentDef>,
+    controls: std::collections::HashMap<String, &'static Type>,
+    #[cfg(feature = "native")]
+    views: indexmap::IndexMap<String, Arc<Draw>>,
+}
+
+struct Registry {
+    // Only catalogs built here have the ordered definitions needed to extend them.
+    builder: Option<LibraryBuilder>,
     spec: Json,
     parser: Arc<openui_lang::Library>,
-    views: indexmap::IndexMap<String, Arc<Draw>>,
+    slots: catalog::Slots,
 }
 
 /// The built-in native components plus application-specific NSH views. Clones
@@ -28,7 +41,7 @@ impl std::fmt::Debug for Library {
         f.debug_struct("Library")
             .field("id", &self.id())
             .field("version", &self.version())
-            .field("custom", &self.0.views.keys().collect::<Vec<_>>())
+            .field("components", &self.0.parser.components.len())
             .finish()
     }
 }
@@ -38,10 +51,10 @@ impl Default for Library {
         static DEFAULT: LazyLock<Library> = LazyLock::new(|| {
             let (spec, parser) = &*catalog::CATALOG;
             Library(Arc::new(Registry {
-                custom: Vec::new(),
+                builder: Some(LibraryBuilder::default()),
                 spec: spec.clone(),
                 parser: parser.clone(),
-                views: Default::default(),
+                slots: catalog::Slots::compile(parser),
             }))
         });
         DEFAULT.clone()
@@ -66,10 +79,10 @@ impl From<openui_lang::Library> for Library {
         spec["id"] = Json::from(parser.id.as_str());
         spec["version"] = Json::from(parser.version.as_str());
         Library(Arc::new(Registry {
-            custom: Vec::new(),
+            builder: None,
             spec,
+            slots: catalog::Slots::compile(&parser),
             parser: Arc::new(parser),
-            views: Default::default(),
         }))
     }
 }
@@ -85,9 +98,12 @@ fn schema_hash<'a>(components: impl Iterator<Item = (&'a str, &'a str)>) -> u64 
         })
 }
 
-/// Why [`Library::register`] rejected a component.
+/// Why a component could not be registered.
 #[derive(Debug, thiserror::Error)]
 pub enum RegistrationError {
+    /// An imported LibrarySpec cannot be extended with native definitions.
+    #[error("cannot register a component on an imported LibrarySpec")]
+    Imported,
     /// The name is not an uppercase identifier, is reserved, or is already defined.
     #[error("invalid component name `{0}`: {1}")]
     Name(String, &'static str),
@@ -96,6 +112,7 @@ pub enum RegistrationError {
     Parameter(String, &'static str),
 }
 
+#[cfg(feature = "native")]
 /// Borrowed values for one occurrence, including optional property defaults.
 #[derive(Clone, Copy, Debug)]
 pub struct Props<'a> {
@@ -104,6 +121,7 @@ pub struct Props<'a> {
     key: Key,
 }
 
+#[cfg(feature = "native")]
 impl<'a> Props<'a> {
     /// The evaluated property, else its declared default. `None` while a
     /// streamed argument has not arrived yet.
@@ -139,6 +157,17 @@ impl<'a> Props<'a> {
 }
 
 impl Library {
+    /// Begin a batch of registrations on top of the default catalog.
+    pub fn builder() -> LibraryBuilder {
+        LibraryBuilder::default()
+    }
+
+    /// Continue building from this snapshot. Imported specs lack native definitions.
+    pub fn to_builder(&self) -> Result<LibraryBuilder, RegistrationError> {
+        self.0.builder.clone().ok_or(RegistrationError::Imported)
+    }
+
+    #[cfg(feature = "native")]
     /// Register a model-callable leaf in Stack, Card and TabItem content.
     /// Parameter order is positional. A failed registration leaves the library intact.
     ///
@@ -161,39 +190,42 @@ impl Library {
         def: ComponentDef,
         view: impl Fn(Props<'_>) -> E + Send + Sync + 'static,
     ) -> Result<(), RegistrationError> {
-        let name = def.name().to_owned();
-        let invalid = |why| Err(RegistrationError::Name(name.clone(), why));
-        if !is_identifier(&name) || !name.starts_with(|c: char| c.is_ascii_uppercase()) {
-            return invalid("expected an identifier starting with an uppercase letter");
-        }
-        if is_builtin(&name) || is_reserved(&name) || name == "ActionExpression" {
-            return invalid("reserved by OpenUI Lang");
-        }
-        if self.0.parser.component(&name).is_some() {
-            return invalid("already defined");
-        }
-        validate(def.params())?;
-        let mut custom = self.0.custom.clone();
-        custom.push(def);
-        let defs = catalog::build(&custom);
-        let signatures: Vec<_> = defs.iter().map(ComponentDef::signature).collect();
-        let hash = schema_hash(
-            signatures
-                .iter()
-                .zip(&defs)
-                .map(|(signature, def)| (signature.as_str(), def.description())),
-        );
-        let version = format!("{}+{hash:016x}", catalog::VERSION);
-        let spec = catalog::export(&defs, catalog::ID, &version);
-        let parser = Arc::new(catalog::parser(&spec));
-        let inner = Arc::make_mut(&mut self.0);
-        inner.custom = custom;
-        inner.spec = spec;
-        inner.parser = parser;
-        inner
-            .views
-            .insert(name, Arc::new(move |props| view(props).into_element()));
+        let mut builder = self.to_builder()?;
+        builder.register(def, view)?;
+        *self = builder.build();
         Ok(())
+    }
+
+    /// Register a form control with signature `Name(name, value?, rules?)`.
+    /// The value can bind to a variable. Use the handle inside NSH callbacks.
+    ///
+    /// ```
+    /// use openui_nsh::{Library, nsh_core::prelude::*, nsh_base::button};
+    /// let mut library = Library::default();
+    /// library.register_control::<f64, _>("Rating", "Rate from 1 to 5", |_, rating| {
+    ///     button().disabled(move || rating.disabled())
+    ///         .child(text(move || format!("Rating {}", rating.value().unwrap_or(0.0))))
+    ///         .on_press(move || {
+    ///             let next = rating.value().unwrap_or(0.0) % 5.0 + 1.0;
+    ///             let _ = rating.set(next);
+    ///         })
+    /// }).unwrap();
+    /// ```
+    #[cfg(feature = "native")]
+    pub fn register_control<T: crate::ControlValue, E: IntoElement>(
+        &mut self,
+        name: &str,
+        description: &str,
+        view: impl Fn(Props<'_>, crate::ControlHandle<T>) -> E + Send + Sync + 'static,
+    ) -> Result<(), RegistrationError> {
+        let mut builder = self.to_builder()?;
+        builder.register_control(name, description, view)?;
+        *self = builder.build();
+        Ok(())
+    }
+
+    pub(crate) fn control_type(&self, name: &str) -> Option<&'static Type> {
+        self.0.builder.as_ref()?.controls.get(name).copied()
     }
 
     /// The LibrarySpec id, shared by every library.
@@ -216,16 +248,27 @@ impl Library {
         self.0.spec.clone()
     }
 
+    /// Borrow the ordered spec without cloning it, e.g. for serialization.
+    pub fn spec_ref(&self) -> &Json {
+        &self.0.spec
+    }
+
     pub(crate) fn parser(&self) -> &Arc<openui_lang::Library> {
         &self.0.parser
     }
 
     pub(crate) fn accepts(&self, parent: &str, slot: &str, child: &str) -> bool {
-        catalog::accepts(&self.0.parser, parent, slot, child)
+        self.0.slots.accepts(parent, slot, child)
     }
 
-    pub(crate) fn draw(&self, element: &Element, key: Key) -> Option<AnyElement> {
-        let draw = self.0.views.get(&element.name)?;
+    #[cfg(feature = "native")]
+    pub(crate) fn draw(
+        &self,
+        element: &Element,
+        key: Key,
+        renderer: crate::Renderer,
+    ) -> Option<AnyElement> {
+        let draw = self.0.builder.as_ref()?.views.get(&element.name)?;
         let definition = self.0.parser.component(&element.name)?;
         let props = Props {
             element,
@@ -234,15 +277,111 @@ impl Library {
         };
         // Generated content must not crash the host, including a view that panics.
         Some(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(props))).unwrap_or_else(
-                |_| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(props, renderer)))
+                .unwrap_or_else(|_| {
                     text(format!("{} failed to render", element.name))
                         .text_sm()
                         .text_color(|| theme().destructive)
                         .into_element()
-                },
-            ),
+                }),
         )
+    }
+}
+
+impl LibraryBuilder {
+    /// Add a data component for schema export and headless evaluation.
+    pub fn define(&mut self, def: ComponentDef) -> Result<(), RegistrationError> {
+        self.check_name(def.name())?;
+        validate(def.params())?;
+        self.custom.push(def);
+        Ok(())
+    }
+
+    fn check_name(&self, name: &str) -> Result<(), RegistrationError> {
+        let invalid = |why| Err(RegistrationError::Name(name.to_owned(), why));
+        if !is_identifier(name) || !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return invalid("expected an identifier starting with an uppercase letter");
+        }
+        if is_builtin(name) || is_reserved(name) || name == "ActionExpression" {
+            return invalid("reserved by OpenUI Lang");
+        }
+        if catalog::Kind::from_name(name).is_some() || self.custom.iter().any(|d| d.name() == name)
+        {
+            return invalid("already defined");
+        }
+        Ok(())
+    }
+
+    /// Define a typed form control for schema export or headless use.
+    pub fn define_control<T: crate::ControlValue>(
+        &mut self,
+        name: &str,
+        description: &str,
+    ) -> Result<(), RegistrationError> {
+        self.check_name(name)?;
+        let def = ComponentDef::new(name, description)
+            .param(Param::required("name", Type::String))
+            .param(Param::optional("value", T::TYPE.clone()).bindable())
+            .param(catalog::rules());
+        self.controls.insert(name.to_owned(), T::TYPE);
+        self.custom.push(def);
+        Ok(())
+    }
+
+    /// Register a typed native control in this batch.
+    #[cfg(feature = "native")]
+    pub fn register_control<T: crate::ControlValue, E: IntoElement>(
+        &mut self,
+        name: &str,
+        description: &str,
+        view: impl Fn(Props<'_>, crate::ControlHandle<T>) -> E + Send + Sync + 'static,
+    ) -> Result<(), RegistrationError> {
+        self.define_control::<T>(name, description)?;
+        self.views.insert(
+            name.to_owned(),
+            Arc::new(move |props, r| {
+                view(props, crate::ControlHandle::new(r, props.key)).into_element()
+            }),
+        );
+        Ok(())
+    }
+
+    /// Register a native view without rebuilding the parser until [`Self::build`].
+    #[cfg(feature = "native")]
+    pub fn register<E: IntoElement>(
+        &mut self,
+        def: ComponentDef,
+        view: impl Fn(Props<'_>) -> E + Send + Sync + 'static,
+    ) -> Result<(), RegistrationError> {
+        let name = def.name().to_owned();
+        self.define(def)?;
+        self.views
+            .insert(name, Arc::new(move |props, _| view(props).into_element()));
+        Ok(())
+    }
+
+    /// Freeze one reusable snapshot with the same ABI as sequential registration.
+    pub fn build(self) -> Library {
+        if self.custom.is_empty() {
+            return Library::default();
+        }
+        let defs = catalog::build(&self.custom);
+        let signatures: Vec<_> = defs.iter().map(ComponentDef::signature).collect();
+        let hash = schema_hash(
+            signatures
+                .iter()
+                .zip(&defs)
+                .map(|(signature, def)| (signature.as_str(), def.description())),
+        );
+        let version = format!("{}+{hash:016x}", catalog::VERSION);
+        let spec = catalog::export(&defs, catalog::ID, &version);
+        let parser = Arc::new(catalog::parser(&spec));
+        Library(Arc::new(Registry {
+            builder: Some(self),
+            spec,
+            slots: catalog::Slots::compile(&parser),
+            parser,
+        }))
     }
 }
 
@@ -286,7 +425,7 @@ fn supported(ty: &Type) -> bool {
     }
 }
 
-fn matches_value(ty: &Type, value: &Json) -> bool {
+pub(crate) fn matches_value(ty: &Type, value: &Json) -> bool {
     match ty {
         Type::String => value.is_string(),
         Type::Boolean => value.is_boolean(),

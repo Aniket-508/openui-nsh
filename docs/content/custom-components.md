@@ -42,7 +42,7 @@ start = Button("Start", @Set($status, "Running"))"#);
 
 Press **Start** and the badge changes from **Build: Ready** to **Build: Running**. The model only names `Badge` and its arguments; your Rust code draws it. The view runs again whenever its props change, so it should only build elements. The playground can't run this, since it has only the built-in components.
 
-## Rules
+## Rules for display views
 
 - Names start with an uppercase letter and can't reuse a built-in or registered name.
 - Arguments are positional, in the order you add them, and required ones come first. `Badge("Ready", "Deploy")` sets `label`, then `prefix`.
@@ -52,6 +52,34 @@ Press **Start** and the badge changes from **Build: Ready** to **Build: Running*
 - A view that panics shows "Badge failed to render" in place of the component; the rest of the reply keeps working.
 
 `props.string(name)` gives `""` for missing or non-string values. For other types, match on `props.get(name)`, such as `Some(openui_nsh::Value::Num(n))`. It returns `None` while an argument is still streaming in. `props.key()` is the occurrence's stable key, also its NSH `test_id`. Clone the library to share it between renderers.
+
+## Register a control
+
+A custom control accepts `name`, an optional literal or bound `value`, and optional `rules`. Use `f64`, `String` or `bool` for its Rust value. The renderer displays validation errors and tracks edits through form submission and saved history.
+
+```rust
+use openui_nsh::{Library, nsh_base::button, nsh_core::prelude::*};
+
+let mut library = Library::default();
+library.register_control::<f64, _>("Rating", "Rate from 1 to 5", |_, rating| {
+    button()
+        .disabled(move || rating.disabled())
+        .child(text(move || format!("Rating {}", rating.value().unwrap_or(0.0))))
+        .on_press(move || {
+            let next = rating.value().unwrap_or(0.0) % 5.0 + 1.0;
+            let _ = rating.set(next);
+        })
+}).unwrap();
+```
+
+```text
+root = Stack([form])
+form = Form("review", Buttons([send]), [FormControl("Score", stars)])
+stars = Rating("score", $stars, {required: true, min: 1, max: 5})
+send = Button("Submit", @ToAssistant("Rated"))
+```
+
+For several components, call `Library::builder()`, register each view or control on the builder, then call `build()` to compile a single snapshot. A library created from an imported LibrarySpec rejects registration with `RegistrationError::Imported`.
 
 ## Give the model the schema
 

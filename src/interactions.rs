@@ -52,16 +52,31 @@ impl RenderSession {
             Err(message) => Err(ToolError::Failed(message)),
         };
         let now = self.clock();
+        let success = result.is_ok();
         let effects = self.runtime.deliver(fetch, result, now);
         self.run(effects);
+        if let Some((plan, form)) = self.continuations.remove(&fetch)
+            && success
+        {
+            self.execute(plan, form, true);
+        }
         self.refresh();
         true
     }
+    /// Next timer check after the first [`Self::tick`] establishes the host's
+    /// clock. Recheck after delivering tool results or ticking. A refetch
+    /// masking another query's deadline temporarily requires periodic checks.
+    pub fn next_wake(&self) -> Option<Instant> {
+        let (epoch, _) = self.clock?;
+        epoch.checked_add(std::time::Duration::from_millis(self.wake_ms?))
+    }
+
     /// Advance refresh timers from the host's poll loop, never from view construction.
     pub fn tick(&mut self, now: Instant) {
         if self.phase == Phase::Finished {
             let epoch = self.clock.map_or(now, |(epoch, _)| epoch);
             self.clock = Some((epoch, now));
+            self.wake_ms = None;
             let effects = self.runtime.tick(self.clock());
             self.run(effects);
             self.report();
@@ -76,6 +91,33 @@ impl RenderSession {
         };
         self.edit_at(key, text)
     }
+    /// Write a custom control by statement name, checking its registered type.
+    #[must_use]
+    pub fn set_control<T: crate::ControlValue>(&mut self, statement: &str, value: T) -> bool {
+        let Some(&key) = self.mount.statements.get(statement) else {
+            return false;
+        };
+        self.set_control_at(key, value)
+    }
+
+    pub(crate) fn set_control_at<T: crate::ControlValue>(&mut self, key: Key, value: T) -> bool {
+        if !self.active()
+            || !self
+                .mount
+                .fields
+                .get(&key)
+                .is_some_and(|field| field.control == Control::Custom(T::TYPE))
+        {
+            return false;
+        }
+        let value = value.into();
+        if value.is_null() || value.as_str().is_some_and(|s| s.len() > MAX_SOURCE) {
+            return false;
+        }
+        self.store(key, Value::from_json(&value));
+        true
+    }
+
     /// Check or uncheck one item of a CheckBoxGroup or SwitchGroup by statement name.
     #[must_use]
     pub fn set_checked(&mut self, statement: &str, item: &str, checked: bool) -> bool {
@@ -91,6 +133,9 @@ impl RenderSession {
         let Some(field) = self.mount.fields.get(&key) else {
             return false;
         };
+        if matches!(field.control, Control::Custom(_)) {
+            return self.set_control_at(key, text.to_owned());
+        }
         let choice = matches!(field.control, Control::Select | Control::Radio);
         if field.control.toggles() || (choice && !field.options.iter().any(|v| v == text)) {
             return false;
@@ -138,6 +183,7 @@ impl RenderSession {
         self.press_at(key);
         true
     }
+    #[cfg(feature = "native")]
     pub(crate) fn submit_from(&mut self, key: Key) -> Option<Key> {
         let scope = self.mount.fields.get(&key)?.address.scope.as_ref()?;
         let button = self
@@ -154,7 +200,6 @@ impl RenderSession {
             return None;
         }
         let button = self.mount.buttons.get(&key)?;
-        let plan = button.plan.as_ref()?;
         if button.validates {
             let mut invalid = false;
             let mut focus = None;
@@ -173,12 +218,87 @@ impl RenderSession {
             }
         }
         self.action_issue = None;
-        let effects = self
-            .runtime
-            .act(&button.label, button.scope.as_deref(), Some(plan));
-        self.run(effects);
+        self.execute(button.plan.clone(), button.scope.clone(), false);
         self.refresh();
         None
+    }
+
+    /// Stop at each mutation so openui-lang's single continuation slot
+    /// never owns another request's tail. A resumed plan starts with a
+    /// changed tree because its mutation result just arrived.
+    fn execute(&mut self, plan: Plan, form: Option<String>, mut tree_changed: bool) {
+        let mut steps = plan.steps.into_iter();
+        let mut active = None;
+        while let Some(step) = steps.next() {
+            let mutation = matches!(step, openui_lang::Step::Run { mutation: true, .. });
+            // Ask for a page snapshot so both bound and unbound fields are available.
+            let mut effects = self
+                .runtime
+                .act("", None, Some(&Plan { steps: vec![step] }));
+            for effect in &mut effects {
+                match effect {
+                    Effect::Redraw => {
+                        tree_changed = true;
+                        active = None;
+                    }
+                    Effect::Event(event) => {
+                        let Some(scope) = &form else { continue };
+                        // @Set or @Reset can switch fields mid-plan. Inspect the
+                        // intermediate tree without committing transient choices.
+                        if tree_changed {
+                            active = Some(self.build_mount(self.runtime.tree().0.as_ref()));
+                            tree_changed = false;
+                        }
+                        let mount = active.as_ref().unwrap_or(&self.mount);
+                        event.form_name = Some(scope.clone());
+                        event.form_state = Self::form_state(mount, scope, &event.form_state);
+                    }
+                    _ => {}
+                }
+            }
+            if !mutation {
+                self.run(effects);
+                continue;
+            }
+            if steps.len() > 0
+                && let Some(Effect::Fetch {
+                    id, mutation: true, ..
+                }) = effects.last()
+            {
+                let tail = Plan {
+                    steps: steps.collect(),
+                };
+                self.continuations.insert(*id, (tail, form));
+            }
+            self.run(effects);
+            return;
+        }
+    }
+
+    fn form_state(mount: &Mount, scope: &str, snapshot: &Value) -> Value {
+        let mut state = Map::new();
+        let mut local = Map::new();
+        if let Value::Map(page) = snapshot {
+            for field in mount
+                .fields
+                .values()
+                .filter(|field| field.address.scope.as_deref() == Some(scope))
+            {
+                if let Some(name) = &field.binding {
+                    if let Some(value) = page.get(name) {
+                        state.insert(name.clone(), value.clone());
+                    }
+                } else if let Some(Value::Map(fields)) = page.get(scope)
+                    && let Some(value) = fields.get(&field.address.name)
+                {
+                    local.insert(field.address.name.clone(), value.clone());
+                }
+            }
+        }
+        if !local.is_empty() {
+            state.insert(scope.to_owned(), Value::Map(local));
+        }
+        Value::Map(state)
     }
 }
 
@@ -296,6 +416,90 @@ mod tests {
         assert_eq!(only(&mut s).statement, format!("q{MAX_PENDING}"));
     }
 
+    #[cfg(feature = "native")]
+    #[test]
+    fn an_intermediate_form_snapshot_preserves_tab_selection() {
+        let mut s = session(
+            &[],
+            r#"root = Stack([tabs, form])
+$hide = false
+tabs = Tabs([first, $hide ? alternate : second])
+alternate = TabItem("other", "Other", [TextContent("Other")])
+first = TabItem("first", "First", [TextContent("One")])
+second = TabItem("second", "Second", [TextContent("Two")])
+form = Form("signup", Buttons([send]), [FormControl("City", Input("city"))])
+send = Button("Send", Action([@Set($hide, true), @ToAssistant("submitted"), @Reset($hide)]))"#,
+        );
+        assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+        let tabs = s.mount.statements["tabs"];
+        s.choose(tabs, "second".into());
+        assert_eq!(s.mount.choices[&tabs], "second");
+        assert!(s.press("send"));
+        assert_eq!(s.drain_events().len(), 1);
+        assert_eq!(s.mount.choices[&tabs], "second");
+    }
+
+    #[test]
+    fn inline_custom_control_keeps_its_key_when_a_sibling_is_inserted() {
+        let mut builder = crate::Library::builder();
+        builder.define_control::<f64>("Rating", "Score").unwrap();
+        let mut s = RenderSession::new(builder.build());
+        assert!(s.replace(r#"root = Stack([Rating("score", $stars)])"#));
+        let before: Vec<_> = s.mount.fields.keys().copied().collect();
+        assert_eq!(before.len(), 1);
+        assert!(s.update(r#"root = Stack([Rating("extra", $other), Rating("score", $stars)])"#));
+        assert!(s.mount.fields.contains_key(&before[0]));
+    }
+
+    #[test]
+    fn overdue_refresh_waits_for_an_in_flight_refetch() {
+        let mut s = session(
+            &["poll"],
+            r#"root = Stack([input])
+input = Input("search", null, null, null, $term)
+q = Query("poll", {term: $term}, "none", 2)"#,
+        );
+        let start = Instant::now();
+        s.tick(start);
+        let first = only(&mut s);
+        assert!(s.complete_tool(first.id, Ok(json!("old"))));
+        assert!(s.edit("input", "latest"));
+        let next = only(&mut s);
+        s.tick(start + Duration::from_secs(2));
+        assert_eq!(s.next_wake(), None);
+        assert!(s.complete_tool(next.id, Ok(json!("new"))));
+        assert_eq!(s.next_wake(), Some(start + Duration::from_secs(4)));
+    }
+
+    #[test]
+    fn overdue_refetch_does_not_block_another_refresh() {
+        let mut s = session(
+            &["poll"],
+            r#"root = Stack([input])
+input = Input("search", null, null, null, $term)
+slow = Query("poll", {term: $term}, "none", 2)
+independent = Query("poll", {}, "none", 3)"#,
+        );
+        let start = Instant::now();
+        s.tick(start);
+        for call in s.drain_tools() {
+            assert!(s.complete_tool(call.id, Ok(json!("old"))));
+        }
+        assert!(s.edit("input", "latest"));
+        assert_eq!(only(&mut s).statement, "slow");
+        s.tick(start + Duration::from_secs(2));
+        let deadline = start + Duration::from_secs(3);
+        let mut now = start + Duration::from_secs(2);
+        while now < deadline {
+            let wake = s.next_wake().expect("independent query needs a timer");
+            assert!(wake > now && wake <= deadline + Duration::from_millis(16));
+            s.tick(wake);
+            now = wake;
+        }
+        assert_eq!(only(&mut s).statement, "independent");
+        assert_eq!(s.next_wake(), None);
+    }
+
     #[test]
     fn timed_refresh_keeps_previous_data_until_success() {
         let mut s = session(
@@ -307,10 +511,12 @@ mod tests {
         let first = only(&mut s);
         assert!(s.complete_tool(first.id, Ok(json!("old"))));
         assert_eq!(texts(&s), ["old"]);
+        assert_eq!(s.next_wake(), Some(start + Duration::from_secs(2)));
         s.tick(start + Duration::from_secs(1));
         assert!(s.drain_tools().is_empty());
         s.tick(start + Duration::from_secs(2));
         let refresh = only(&mut s);
+        assert_eq!(s.next_wake(), None);
         // Never two timer-driven fetches of one query at once.
         s.tick(start + Duration::from_secs(7));
         assert!(s.drain_tools().is_empty());

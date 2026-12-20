@@ -50,6 +50,8 @@ pub(crate) struct Tools {
     /// Waiting for an outstanding call to finish.
     deferred: VecDeque<ToolCall>,
     errors: BTreeMap<String, Issue>,
+    #[cfg(feature = "native")]
+    revision: u64,
 }
 
 impl Tools {
@@ -62,8 +64,14 @@ impl Tools {
     /// Detach replies while retaining the host's policy.
     pub fn reset(&mut self) {
         let allowlist = std::mem::take(&mut self.allowlist);
+        #[cfg(feature = "native")]
+        let revision = self.revision;
         *self = Self::default();
         self.allowlist = allowlist;
+        #[cfg(feature = "native")]
+        {
+            self.revision = revision;
+        }
     }
 
     /// Take a runtime fetch. A new fetch of a query supersedes its previous
@@ -121,7 +129,7 @@ impl Tools {
         if self.outstanding() > MAX_PENDING {
             self.deferred.push_back(call);
         } else {
-            self.queue.push(call);
+            self.enqueue(call);
         }
         Ok(())
     }
@@ -129,6 +137,19 @@ impl Tools {
     /// Calls the host holds or may drain, beyond the deferred ones.
     fn outstanding(&self) -> usize {
         self.pending.len() - self.deferred.len()
+    }
+
+    fn enqueue(&mut self, call: ToolCall) {
+        self.queue.push(call);
+        #[cfg(feature = "native")]
+        {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    #[cfg(feature = "native")]
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn drain(&mut self) -> Vec<ToolCall> {
@@ -159,7 +180,7 @@ impl Tools {
         while self.outstanding() < MAX_PENDING
             && let Some(call) = self.deferred.pop_front()
         {
-            self.queue.push(call);
+            self.enqueue(call);
         }
         Some(fetch)
     }

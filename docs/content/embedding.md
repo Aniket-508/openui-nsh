@@ -37,9 +37,20 @@ Press **Accept**. The effect drains the event and sets your signal. Your code de
 - `render(reply)` mounts once. NSH keeps every native control alive by its place in the program, so a streamed update never replaces a focused field.
 - `set_source` loads a new reply and drops user input. It returns `true` even when some statements fail, so check `diagnostics()`.
 - Handlers and effects capture the handle by copy. `with(|session| ..)` reads the full `RenderSession` and subscribes; `update(|session| ..)` changes it and redraws.
+- `drain_events()`, `drain_tools()` and `diagnostics()` subscribe independently. Use `with()` when your effect needs every update.
 - Keep one renderer per reply. Two mounted replies never share focus, values or pending work, even with identical statements.
 
 To show a reply as it generates, [stream it](/streaming). For forms and tools, see [Actions and forms](/actions).
+
+## Headless builds
+
+To export a prompt schema, validate a reply or replay history on a server, use the same crate with its default features disabled.
+
+```sh
+cargo add openui-nsh --no-default-features
+```
+
+Use `Library::builder()` to collect definitions with `define()` and `define_control()`. Call `build()` once and pass the resulting library to `RenderSession::new()`. Export `library.spec_ref()` with property order preserved. A native app can register the same definitions in the same order with their views.
 
 ## Theme
 

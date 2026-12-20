@@ -55,9 +55,9 @@ A valid **Submit** queues this `HostEvent`, shown as JSON:
 }
 ```
 
-In Rust, `type` is `kind` and the rest are snake case. In a form, `form_state` holds just that form. Outside one, it holds the page: `$` variables, loose fields and each form by name. Bound fields appear as their variable; untouched fields are omitted.
+In Rust, `type` is `kind` and the rest are snake case. In a form, `form_state` holds just that form. Outside one, it holds the page: `$` variables, loose fields and each form by name. Bound fields appear under their variable name alongside the form’s named object. Unbound fields appear in that object once edited.
 
-Drain the queue in an NSH effect next to your [renderer](/embedding). The effect runs again after every interaction:
+Drain the queue in an NSH effect next to your [renderer](/embedding). The effect runs again when an event is ready.
 
 ```rust
 effect(move || {
@@ -102,4 +102,4 @@ Handle it on the `RenderSession` (`reply.update(|s| ..)` on a `Renderer`, or `re
 2. `drain_tools()` returns `ToolCall`s with `id`, `statement`, `tool`, `args` and `mutation`. Check permissions and arguments first.
 3. `complete_tool(call.id, result)` reports a `Result<serde_json::Value, String>`. Results for a replaced reply are ignored.
 
-Steps after a mutation wait for it, and a failure skips them, so the note keeps its text. A `Query` runs when streaming finishes and when its inputs change. For timed refreshes, call `tick(std::time::Instant::now())` from a timer task, never while building views.
+Steps after a mutation wait for it, and a failure skips them, so the note keeps its text. A `Query` runs when streaming finishes and when its inputs change. For timed refreshes, call `session.tick(std::time::Instant::now())` when the reply finishes to establish the clock. After each tick or tool result, schedule a timer for `session.next_wake()` if it returns a deadline. Tick again when the timer fires. When a slow refetch hides another query’s deadline, `next_wake()` temporarily requests checks at 16 ms intervals. Advance the clock before delivering a delayed tool result so the next interval starts at the delivery time.

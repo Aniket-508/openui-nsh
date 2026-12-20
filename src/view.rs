@@ -193,11 +193,31 @@ impl Tree {
         let r = self.r;
         let Some(kind) = kind else {
             let library = self.library;
+            // Custom controls read value/disabled/error via ControlHandle; rebuild only when
+            // non-value configuration (name, rules) changes so edits keep widget state and focus.
+            if r.peek(|s| s.mount.fields.contains_key(&key)) {
+                let config = computed(move || {
+                    item.with(|row| {
+                        let e = row.e();
+                        (e.props.get("name").cloned(), e.props.get("rules").cloned())
+                    })
+                });
+                let widget = view()
+                    .test_id(&id)
+                    .min_w(px(0.))
+                    .child(dynamic(move || {
+                        config.with(|_| {
+                            item.with_untracked(|row| library.with(|l| l.draw(row.e(), row.key, r)))
+                        })
+                    }))
+                    .into_element();
+                return self.with_error(key, widget);
+            }
             return view()
                 .test_id(&id)
                 .min_w(px(0.))
                 .child(dynamic(move || {
-                    item.with(|row| library.with(|l| l.draw(row.e(), row.key)))
+                    item.with(|row| library.with(|l| l.draw(row.e(), row.key, r)))
                 }))
                 .into_element();
         };
@@ -416,10 +436,7 @@ impl Tree {
         button()
             .test_id(&key.id())
             .disabled(move || {
-                r.with(|s| {
-                    s.phase() != Phase::Finished
-                        || s.mount.buttons.get(&key).is_none_or(|b| b.plan.is_none())
-                })
+                r.with(|s| s.phase() != Phase::Finished || !s.mount.buttons.contains_key(&key))
             })
             .on_press(move || self.press(key))
             .flex_row()
@@ -463,9 +480,7 @@ impl Tree {
     }
 
     fn field(self, key: Key, item: Item, control: Option<Item>, kind: Kind) -> AnyElement {
-        let r = self.r;
         let name = move || control.map_or_else(|| prop(item, "name"), |c| prop(c, "label"));
-        let error = move || r.with(|s| s.mount.fields.get(&key).and_then(|f| f.error.clone()));
         let widget = match kind {
             Kind::Select => self.select(key, item, name),
             Kind::RadioGroup => self.radios(key, item, name),
@@ -474,6 +489,12 @@ impl Tree {
             }
             _ => self.editor(key, item, name, kind == Kind::TextArea),
         };
+        self.with_error(key, widget)
+    }
+
+    fn with_error(self, key: Key, widget: AnyElement) -> AnyElement {
+        let r = self.r;
+        let error = move || r.with(|s| s.mount.fields.get(&key).and_then(|f| f.error.clone()));
         view()
             .w_full()
             .gap(px(6.))
@@ -981,7 +1002,7 @@ impl Tree {
                             None => e.props.get("visible"),
                         }
                         .and_then(Read::bool);
-                        if bound.is_some() && shown != Some(true) {
+                        if !shown.unwrap_or(bound.is_none()) {
                             return None;
                         }
                         Some(callout(e, bound.filter(|_| s.active()), r))

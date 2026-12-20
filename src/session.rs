@@ -1,6 +1,6 @@
 use crate::{
     history,
-    mount::{Context, Key, Mount, Node, Row},
+    mount::{Context, Key, Mount, Node},
     tools::Tools,
 };
 use indexmap::IndexMap;
@@ -131,7 +131,7 @@ impl From<&Problem> for Issue {
 
 /// The state of one response: its stream, running page, user edits, pending
 /// tools and host events. Keep one per independently mounted response; the
-/// [`Renderer`](crate::Renderer) handle wraps it for NSH views.
+/// `Renderer` handle wraps it for NSH views.
 pub struct RenderSession {
     pub(crate) views: crate::Library,
     generation: StreamId,
@@ -263,8 +263,9 @@ impl RenderSession {
     pub fn tree(&self) -> Option<&Element> {
         self.tree.as_deref()
     }
-    pub(crate) fn root(&self) -> Option<Row> {
-        let row = Row::root(self.parent, self.tree.clone()?);
+    #[cfg(feature = "native")]
+    pub(crate) fn root(&self) -> Option<crate::mount::Row> {
+        let row = crate::mount::Row::root(self.parent, self.tree.clone()?);
         (!self.mount.hidden.contains(&row.key)).then_some(row)
     }
     pub(crate) fn active(&self) -> bool {
@@ -599,6 +600,7 @@ impl RenderSession {
             }
         }
     }
+    #[cfg(feature = "native")]
     /// Select a tab, or open an accordion section ("" closes all).
     pub(crate) fn choose(&mut self, key: Key, value: String) {
         if self.active()
@@ -609,6 +611,7 @@ impl RenderSession {
             self.refresh();
         }
     }
+    #[cfg(feature = "native")]
     /// Write a `$binding` from a native control that has no field, e.g. a dismissed Callout.
     pub(crate) fn set_binding(&mut self, name: &str, value: Value) {
         if self.active() {

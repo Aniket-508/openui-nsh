@@ -132,3 +132,30 @@ fn cancellation_replacement_and_actions_are_isolated() {
     assert_eq!(s.drain_events()[0].human_friendly_message, "accepted");
     assert!(s.drain_events().is_empty());
 }
+
+#[test]
+fn imported_spec_rejects_registration_without_losing_components_or_calls() {
+    let imported =
+        openui_nsh::openui_lang::Library::from_text(include_str!("fixtures/1.0/library.json"))
+            .unwrap();
+    let mut library = Library::from(imported);
+    let before = library.spec();
+    assert!(before["components"]["Text"].is_object());
+    assert!(before["functions"]["Upper"].is_object());
+    assert!(matches!(
+        library.register(badge(), |_| text("Badge")),
+        Err(openui_nsh::RegistrationError::Imported)
+    ));
+    assert_eq!(library.spec_ref(), &before);
+}
+
+#[test]
+fn batched_and_sequential_registrations_match() {
+    let mut builder = Library::builder();
+    builder.register(badge(), |_| text("Status")).unwrap();
+    assert!(builder.define(badge()).is_err());
+    builder
+        .register(ComponentDef::new("Boom", "Always fails"), |_| view())
+        .unwrap();
+    assert_eq!(builder.build().spec_ref(), library().spec_ref());
+}

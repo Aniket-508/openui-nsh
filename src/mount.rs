@@ -9,8 +9,10 @@ use serde_json::{Map as JsonMap, Value as Json};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
-    sync::Arc,
 };
+
+#[cfg(feature = "native")]
+use std::sync::Arc;
 
 /// Spec §8.1: components past this budget are hidden, not fatal.
 const LIMIT: usize = 4096;
@@ -151,6 +153,7 @@ impl<'a> Node<'a> {
     }
 }
 
+#[cfg(feature = "native")]
 /// An owned occurrence for NSH bindings: the shared evaluated tree plus the
 /// path to the element, so mounting never clones a subtree. NSH keeps each
 /// row's native controls alive by key and updates their props when it changes.
@@ -160,6 +163,7 @@ pub(crate) struct Row {
     tree: Arc<Element>,
     path: Arc<[(&'static str, usize)]>,
 }
+#[cfg(feature = "native")]
 impl Row {
     pub fn root(parent: Key, tree: Arc<Element>) -> Self {
         Self {
@@ -190,6 +194,7 @@ impl Row {
         })
     }
 }
+#[cfg(feature = "native")]
 impl PartialEq for Row {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
@@ -253,9 +258,11 @@ pub(crate) struct Field {
     pub options: Vec<String>,
 }
 impl Field {
+    #[cfg(feature = "native")]
     pub fn text(&self) -> &str {
         self.value.as_str().unwrap_or_default()
     }
+    #[cfg(feature = "native")]
     pub fn checked(&self, item: &str) -> bool {
         self.value.get(item).and_then(Json::as_bool) == Some(true)
     }

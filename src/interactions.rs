@@ -152,6 +152,7 @@ impl RenderSession {
         self.press_at(key);
         true
     }
+    #[cfg(feature = "native")]
     pub(crate) fn submit_from(&mut self, key: Key) -> Option<Key> {
         let scope = self.mount.fields.get(&key)?.address.scope.as_ref()?;
         let button = self

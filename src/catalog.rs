@@ -2,7 +2,10 @@
 //! positional signature. Append optional parameters; never move existing slots.
 //! [`export`] writes the very same definitions the parser library is built from.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, LazyLock},
+};
 
 use crate::{ComponentDef, Param, Type, component::reference};
 use openui_lang::{Value, ordered::OJ};
@@ -378,34 +381,66 @@ impl Kind {
     }
 }
 
-/// Whether `child` may fill `slot` of `parent`: the slot's schema (or its list
-/// items) is unconstrained, or refers to `child` directly or in an `anyOf`.
-pub(crate) fn accepts(lib: &openui_lang::Library, parent: &str, slot: &str, child: &str) -> bool {
-    let Some(param) = lib
-        .component(parent)
-        .and_then(|c| c.params.iter().find(|p| p.name == slot))
-    else {
-        return false;
-    };
-    let Some(mut schema) = param.schema.as_ref() else {
-        return true;
-    };
-    if schema.get("type").and_then(Json::as_str) == Some("array") {
-        match schema.get("items") {
-            Some(items) => schema = items,
-            None => return true,
+/// Slot membership is read on every mount. Resolve schema references once
+/// when freezing a library, including imported LibrarySpecs.
+pub(crate) struct Slots(HashMap<String, HashMap<String, Slot>>);
+
+enum Slot {
+    Any,
+    Named(HashSet<String>),
+}
+
+impl Slots {
+    pub fn compile(lib: &openui_lang::Library) -> Self {
+        Self(
+            lib.components
+                .iter()
+                .map(|(name, component)| {
+                    let slots = component
+                        .params
+                        .iter()
+                        .map(|param| (param.name.clone(), Slot::from_schema(param.schema.as_ref())))
+                        .collect();
+                    (name.clone(), slots)
+                })
+                .collect(),
+        )
+    }
+
+    pub fn accepts(&self, parent: &str, slot: &str, child: &str) -> bool {
+        match self.0.get(parent).and_then(|slots| slots.get(slot)) {
+            Some(Slot::Any) => true,
+            Some(Slot::Named(names)) => names.contains(child),
+            None => false,
         }
     }
-    let names = |s: &Json| {
-        s.get("$ref")?
-            .as_str()?
-            .strip_prefix("#/$defs/")
-            .map(str::to_owned)
-    };
-    match schema.get("anyOf").and_then(Json::as_array) {
-        Some(options) => options.iter().any(|o| names(o).as_deref() == Some(child)),
-        None if schema.as_object().is_some_and(|o| o.is_empty()) => true,
-        None => names(schema).as_deref() == Some(child),
+}
+
+impl Slot {
+    fn from_schema(schema: Option<&Json>) -> Self {
+        let schema = schema.and_then(|s| {
+            if s["type"] == "array" {
+                s.get("items")
+            } else {
+                Some(s)
+            }
+        });
+        let Some(schema) = schema else {
+            return Self::Any;
+        };
+        if schema.as_object().is_some_and(|o| o.is_empty()) {
+            return Self::Any;
+        }
+        let options = schema["anyOf"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(std::slice::from_ref(schema));
+        Self::Named(
+            options
+                .iter()
+                .filter_map(|s| Some(s["$ref"].as_str()?.strip_prefix("#/$defs/")?.to_owned()))
+                .collect(),
+        )
     }
 }
 

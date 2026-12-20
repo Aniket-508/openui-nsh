@@ -162,13 +162,16 @@ fn batched_and_sequential_registrations_match() {
 
 #[component]
 fn Feedback() -> impl IntoElement {
+    let builds = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = builds.clone();
     let mut library = Library::default();
     library
-        .register_control::<f64, _>("Rating", "Score", |_, rating| {
+        .register_control::<f64, _>("Rating", "Score", move |_, rating| {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             nsh_base::button()
                 .disabled(move || rating.disabled())
                 .child(text(move || {
-                    format!("Rate {}", rating.value().unwrap_or_default())
+                    format!("Rate {} (mount {n})", rating.value().unwrap_or_default())
                 }))
                 .on_press(move || assert!(rating.set(5.0)))
         })
@@ -195,8 +198,8 @@ fn native_custom_control_edits_the_form_binding() {
     let mut app = start::<Feedback>();
     app.press("Submit").unwrap();
     app.wait_for("This field is required").unwrap();
-    app.press("Rate 0").unwrap();
-    app.wait_for("Rate 5").unwrap();
+    app.press("Rate 0 (mount 1)").unwrap();
+    app.wait_for("Rate 5 (mount 1)").unwrap();
     assert!(!app.shows("This field is required"));
     app.press("Submit").unwrap();
     app.wait_for("Submitted").unwrap();

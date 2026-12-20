@@ -101,16 +101,19 @@ pub(crate) fn items<'a>(e: &'a Element, slot: &str) -> impl Iterator<Item = &'a 
 fn identity(e: &Element) -> Option<&str> {
     e.statement
         .as_deref()
-        .or_else(|| match Kind::from_name(&e.name)? {
-            Kind::Input
-            | Kind::TextArea
-            | Kind::Select
-            | Kind::CheckBoxGroup
-            | Kind::RadioGroup
-            | Kind::SwitchGroup
-            | Kind::Form => Some(string(e, "name")),
-            Kind::FormControl => Some(string(e.props.get("input")?.element()?, "name")),
-            Kind::TabItem | Kind::AccordionItem => Some(string(e, "value")),
+        .or_else(|| match Kind::from_name(&e.name) {
+            Some(
+                Kind::Input
+                | Kind::TextArea
+                | Kind::Select
+                | Kind::CheckBoxGroup
+                | Kind::RadioGroup
+                | Kind::SwitchGroup
+                | Kind::Form,
+            ) => Some(string(e, "name")),
+            Some(Kind::FormControl) => Some(string(e.props.get("input")?.element()?, "name")),
+            Some(Kind::TabItem | Kind::AccordionItem) => Some(string(e, "value")),
+            None => e.props.get("name").and_then(Value::as_str),
             _ => None,
         })
 }

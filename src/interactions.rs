@@ -228,6 +228,7 @@ impl RenderSession {
     /// changed tree because its mutation result just arrived.
     fn execute(&mut self, plan: Plan, form: Option<String>, mut tree_changed: bool) {
         let mut steps = plan.steps.into_iter();
+        let mut active = None;
         while let Some(step) = steps.next() {
             let mutation = matches!(step, openui_lang::Step::Run { mutation: true, .. });
             // Ask for a page snapshot so both bound and unbound fields are available.
@@ -236,11 +237,21 @@ impl RenderSession {
                 .act("", None, Some(&Plan { steps: vec![step] }));
             for effect in &mut effects {
                 match effect {
-                    Effect::Redraw => tree_changed = true,
+                    Effect::Redraw => {
+                        tree_changed = true;
+                        active = None;
+                    }
                     Effect::Event(event) => {
                         let Some(scope) = &form else { continue };
+                        // @Set or @Reset can switch fields mid-plan. Inspect the
+                        // intermediate tree without committing transient choices.
+                        if tree_changed {
+                            active = Some(self.build_mount(self.runtime.tree().0.as_ref()));
+                            tree_changed = false;
+                        }
+                        let mount = active.as_ref().unwrap_or(&self.mount);
                         event.form_name = Some(scope.clone());
-                        event.form_state = self.form_state(scope, &event.form_state, tree_changed);
+                        event.form_state = Self::form_state(mount, scope, &event.form_state);
                     }
                     _ => {}
                 }
@@ -264,11 +275,7 @@ impl RenderSession {
         }
     }
 
-    fn form_state(&self, scope: &str, snapshot: &Value, tree_changed: bool) -> Value {
-        // @Set or @Reset can switch fields mid-plan. Inspect the intermediate
-        // tree without committing transient choices or validation state.
-        let active = tree_changed.then(|| self.build_mount(self.runtime.tree().0.as_ref()));
-        let mount = active.as_ref().unwrap_or(&self.mount);
+    fn form_state(mount: &Mount, scope: &str, snapshot: &Value) -> Value {
         let mut state = Map::new();
         let mut local = Map::new();
         if let Value::Map(page) = snapshot {
@@ -430,6 +437,18 @@ send = Button("Send", Action([@Set($hide, true), @ToAssistant("submitted"), @Res
         assert!(s.press("send"));
         assert_eq!(s.drain_events().len(), 1);
         assert_eq!(s.mount.choices[&tabs], "second");
+    }
+
+    #[test]
+    fn inline_custom_control_keeps_its_key_when_a_sibling_is_inserted() {
+        let mut builder = crate::Library::builder();
+        builder.define_control::<f64>("Rating", "Score").unwrap();
+        let mut s = RenderSession::new(builder.build());
+        assert!(s.replace(r#"root = Stack([Rating("score", $stars)])"#));
+        let before: Vec<_> = s.mount.fields.keys().copied().collect();
+        assert_eq!(before.len(), 1);
+        assert!(s.update(r#"root = Stack([Rating("extra", $other), Rating("score", $stars)])"#));
+        assert!(s.mount.fields.contains_key(&before[0]));
     }
 
     #[test]

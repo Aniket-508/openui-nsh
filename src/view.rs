@@ -193,18 +193,24 @@ impl Tree {
         let r = self.r;
         let Some(kind) = kind else {
             let library = self.library;
-            let widget = view()
+            // Custom controls subscribe through ControlHandle, so mount once like built-in fields.
+            if r.peek(|s| s.mount.fields.contains_key(&key)) {
+                let widget =
+                    item.with_untracked(|row| library.with(|l| l.draw(row.e(), row.key, r)));
+                let widget = view()
+                    .test_id(&id)
+                    .min_w(px(0.))
+                    .child(widget)
+                    .into_element();
+                return self.with_error(key, widget);
+            }
+            return view()
                 .test_id(&id)
                 .min_w(px(0.))
                 .child(dynamic(move || {
                     item.with(|row| library.with(|l| l.draw(row.e(), row.key, r)))
                 }))
                 .into_element();
-            return if r.peek(|s| s.mount.fields.contains_key(&key)) {
-                self.with_error(key, widget)
-            } else {
-                widget
-            };
         };
         // Display-only components rebuild from their row.
         let shown = |draw: fn(&OuiElement) -> AnyElement| {

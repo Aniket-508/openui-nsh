@@ -69,20 +69,20 @@ impl Renderer {
 
     /// Change the session and publish one update to the mounted view.
     pub fn update<R>(self, change: impl FnOnce(&mut RenderSession) -> R) -> R {
-        let (result, (events, tools), issues) = self.session.with(|session| {
-            let before = session.issues_revision;
+        let (result, before, after) = self.session.with(|session| {
+            let before = session.revisions();
             let result = change(session);
-            (result, session.pending(), session.issues_revision != before)
+            (result, before, session.revisions())
         });
         batch(|| {
             self.changed.set(());
-            if events {
+            if after.0 != before.0 {
                 self.events.set(());
             }
-            if tools {
+            if after.1 != before.1 {
                 self.tools.set(());
             }
-            if issues {
+            if after.2 != before.2 {
                 self.issues.set(());
             }
         });
@@ -163,8 +163,10 @@ impl StreamHandle {
         }
         if !r.session.with(|s| s.append(self.id, delta)) {
             // Overflow cancels the response and publishes a diagnostic.
-            r.changed.set(());
-            r.issues.set(());
+            batch(|| {
+                r.changed.set(());
+                r.issues.set(());
+            });
             return false;
         }
         if !delta.is_empty() && r.scheduled.with(|slot| slot.replace(self.id)) != Some(self.id) {

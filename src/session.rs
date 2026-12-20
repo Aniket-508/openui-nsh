@@ -155,7 +155,9 @@ pub struct RenderSession {
     clock: Option<(Instant, Instant)>,
     wake_ms: Option<u64>,
     #[cfg(feature = "native")]
-    pub(crate) issues_revision: u64,
+    events_revision: u64,
+    #[cfg(feature = "native")]
+    issues_revision: u64,
     events: Vec<HostEvent>,
     issues: Vec<Issue>,
     changed: bool,
@@ -186,6 +188,8 @@ impl RenderSession {
             continuations: HashMap::new(),
             clock: None,
             wake_ms: None,
+            #[cfg(feature = "native")]
+            events_revision: 0,
             #[cfg(feature = "native")]
             issues_revision: 0,
             events: vec![],
@@ -232,8 +236,12 @@ impl RenderSession {
         std::mem::take(&mut self.events)
     }
     #[cfg(feature = "native")]
-    pub(crate) fn pending(&self) -> (bool, bool) {
-        (!self.events.is_empty(), self.tools.ready())
+    pub(crate) fn revisions(&self) -> (u64, u64, u64) {
+        (
+            self.events_revision,
+            self.tools.revision(),
+            self.issues_revision,
+        )
     }
 
     /// The NSH `test_id` of the first mounted occurrence of a statement, for
@@ -569,6 +577,10 @@ impl RenderSession {
             form_name: event.form_name,
             form_state: event.form_state.to_json(),
         });
+        #[cfg(feature = "native")]
+        {
+            self.events_revision = self.events_revision.wrapping_add(1);
+        }
     }
     /// Milliseconds on the runtime's clock: from the host's first `tick` to its
     /// latest, or 0 before any tick.

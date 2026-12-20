@@ -2262,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "openui-nsh"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "indexmap",
  "nsh-base",

@@ -239,13 +239,8 @@ impl RenderSession {
                     Effect::Redraw => tree_changed = true,
                     Effect::Event(event) => {
                         let Some(scope) = &form else { continue };
-                        // @Set or @Reset can switch the active fields mid-plan.
-                        if tree_changed {
-                            self.rebuild_mount();
-                            tree_changed = false;
-                        }
                         event.form_name = Some(scope.clone());
-                        event.form_state = self.form_state(scope, &event.form_state);
+                        event.form_state = self.form_state(scope, &event.form_state, tree_changed);
                     }
                     _ => {}
                 }
@@ -269,12 +264,15 @@ impl RenderSession {
         }
     }
 
-    fn form_state(&self, scope: &str, snapshot: &Value) -> Value {
+    fn form_state(&self, scope: &str, snapshot: &Value, tree_changed: bool) -> Value {
+        // @Set or @Reset can switch fields mid-plan. Inspect the intermediate
+        // tree without committing transient choices or validation state.
+        let active = tree_changed.then(|| self.build_mount(self.runtime.tree().0.as_ref()));
+        let mount = active.as_ref().unwrap_or(&self.mount);
         let mut state = Map::new();
         let mut local = Map::new();
         if let Value::Map(page) = snapshot {
-            for field in self
-                .mount
+            for field in mount
                 .fields
                 .values()
                 .filter(|field| field.address.scope.as_deref() == Some(scope))
@@ -409,6 +407,29 @@ mod tests {
         assert_eq!(batch.len(), MAX_PENDING);
         assert!(s.complete_tool(batch[0].id, Ok(Json::Null)));
         assert_eq!(only(&mut s).statement, format!("q{MAX_PENDING}"));
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn an_intermediate_form_snapshot_preserves_tab_selection() {
+        let mut s = session(
+            &[],
+            r#"root = Stack([tabs, form])
+$hide = false
+tabs = Tabs([first, $hide ? alternate : second])
+alternate = TabItem("other", "Other", [TextContent("Other")])
+first = TabItem("first", "First", [TextContent("One")])
+second = TabItem("second", "Second", [TextContent("Two")])
+form = Form("signup", Buttons([send]), [FormControl("City", Input("city"))])
+send = Button("Send", Action([@Set($hide, true), @ToAssistant("submitted"), @Reset($hide)]))"#,
+        );
+        assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+        let tabs = s.mount.statements["tabs"];
+        s.choose(tabs, "second".into());
+        assert_eq!(s.mount.choices[&tabs], "second");
+        assert!(s.press("send"));
+        assert_eq!(s.drain_events().len(), 1);
+        assert_eq!(s.mount.choices[&tabs], "second");
     }
 
     #[test]

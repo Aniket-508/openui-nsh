@@ -577,20 +577,20 @@ impl RenderSession {
             now.saturating_duration_since(epoch).as_millis() as u64
         })
     }
-    fn rebuild_mount(&mut self) {
-        let (tree, problems) = self.runtime.tree();
-        self.tree = tree.map(Arc::new);
-        self.problems = problems;
+    fn build_mount(&self, tree: Option<&Element>) -> Mount {
         let cx = Context {
             previous: &self.mount,
             runtime: &self.runtime,
             library: &self.views,
         };
-        let root = self.tree.as_deref().map(|e| Node::root(self.parent, e));
-        self.mount = Mount::build(root, cx);
+        let root = tree.map(|e| Node::root(self.parent, e));
+        Mount::build(root, cx)
     }
     fn refresh(&mut self) {
-        self.rebuild_mount();
+        let (tree, problems) = self.runtime.tree();
+        self.mount = self.build_mount(tree.as_ref());
+        self.tree = tree.map(Arc::new);
+        self.problems = problems;
         if self.phase == Phase::Finished {
             self.report();
         }

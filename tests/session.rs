@@ -355,6 +355,25 @@ send = Button("Send", Action([@ToAssistant("first"), @Set($name, "Bob"), @ToAssi
 }
 
 #[test]
+fn form_events_capture_the_fields_active_at_each_step() {
+    let mut s = init();
+    assert!(s.replace(r#"root = Stack([form])
+$showCity = false
+$name = "Ada"
+$city = "Pune"
+form = Form("signup", Buttons([send]), [$showCity ? cityField : nameField])
+nameField = FormControl("Name", Input("name", null, null, null, $name))
+cityField = FormControl("City", Input("city", null, null, null, $city))
+send = Button("Send", Action([@ToAssistant("first"), @Set($showCity, true), @ToAssistant("second"), @Reset($showCity), @ToAssistant("last")]))"#));
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    assert!(s.press("send"));
+    let events = s.drain_events();
+    assert_eq!(events[0].form_state, json!({"$name":"Ada"}));
+    assert_eq!(events[1].form_state, json!({"$city":"Pune"}));
+    assert_eq!(events[2].form_state, json!({"$name":"Ada"}));
+}
+
+#[test]
 fn mutation_plans_resume_independently() {
     for (order, fail_first) in [([0, 1], false), ([1, 0], false), ([0, 1], true)] {
         let mut s = init();

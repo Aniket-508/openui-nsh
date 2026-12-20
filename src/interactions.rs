@@ -58,7 +58,7 @@ impl RenderSession {
         if let Some((plan, form)) = self.continuations.remove(&fetch)
             && success
         {
-            self.execute(plan, form);
+            self.execute(plan, form, true);
         }
         self.refresh();
         true
@@ -217,40 +217,55 @@ impl RenderSession {
             }
         }
         self.action_issue = None;
-        self.execute(button.plan.clone(), button.scope.clone());
+        self.execute(button.plan.clone(), button.scope.clone(), false);
         self.refresh();
         None
     }
 
-    /// openui-lang 0.1.1 can suspend only one plan. Give it the steps up
-    /// through the first mutation, and resume the tail by fetch id ourselves.
-    fn execute(&mut self, mut plan: Plan, form: Option<String>) {
-        let tail = plan
-            .steps
-            .iter()
-            .position(|step| matches!(step, openui_lang::Step::Run { mutation: true, .. }))
-            .map(|index| plan.steps.split_off(index + 1))
-            .unwrap_or_default();
-
-        // Request the snapshot at each event step. Passing a form to the
-        // runtime loses bindings once the form has any unbound fields.
-        let mut effects = self.runtime.act("", None, Some(&plan));
-        for effect in &mut effects {
-            if let Effect::Event(event) = effect
-                && let Some(scope) = &form
-            {
-                event.form_name = Some(scope.clone());
-                event.form_state = self.form_state(scope, &event.form_state);
+    /// Stop at each mutation so openui-lang's single continuation slot
+    /// never owns another request's tail. A resumed plan starts with a
+    /// changed tree because its mutation result just arrived.
+    fn execute(&mut self, plan: Plan, form: Option<String>, mut tree_changed: bool) {
+        let mut steps = plan.steps.into_iter();
+        while let Some(step) = steps.next() {
+            let mutation = matches!(step, openui_lang::Step::Run { mutation: true, .. });
+            // Ask for a page snapshot so both bound and unbound fields are available.
+            let mut effects = self
+                .runtime
+                .act("", None, Some(&Plan { steps: vec![step] }));
+            for effect in &mut effects {
+                match effect {
+                    Effect::Redraw => tree_changed = true,
+                    Effect::Event(event) => {
+                        let Some(scope) = &form else { continue };
+                        // @Set or @Reset can switch the active fields mid-plan.
+                        if tree_changed {
+                            self.rebuild_mount();
+                            tree_changed = false;
+                        }
+                        event.form_name = Some(scope.clone());
+                        event.form_state = self.form_state(scope, &event.form_state);
+                    }
+                    _ => {}
+                }
             }
+            if !mutation {
+                self.run(effects);
+                continue;
+            }
+            if steps.len() > 0
+                && let Some(Effect::Fetch {
+                    id, mutation: true, ..
+                }) = effects.last()
+            {
+                let tail = Plan {
+                    steps: steps.collect(),
+                };
+                self.continuations.insert(*id, (tail, form));
+            }
+            self.run(effects);
+            return;
         }
-        if !tail.is_empty()
-            && let Some(Effect::Fetch {
-                id, mutation: true, ..
-            }) = effects.last()
-        {
-            self.continuations.insert(*id, (Plan { steps: tail }, form));
-        }
-        self.run(effects);
     }
 
     fn form_state(&self, scope: &str, snapshot: &Value) -> Value {

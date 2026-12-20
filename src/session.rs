@@ -517,7 +517,11 @@ impl RenderSession {
                     }
                 }
                 Effect::Event(event) => self.emit(event),
-                Effect::Wake { at_ms } => self.wake_ms = Some(at_ms),
+                Effect::Wake { at_ms } => {
+                    // An explicit refetch may still be running at its previous
+                    // deadline. Wait for delivery instead of rescheduling a past timer.
+                    self.wake_ms = (at_ms > self.clock()).then_some(at_ms);
+                }
                 Effect::Redraw => {}
             }
         }

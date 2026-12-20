@@ -199,7 +199,6 @@ impl RenderSession {
             return None;
         }
         let button = self.mount.buttons.get(&key)?;
-        let plan = button.plan.as_ref()?;
         if button.validates {
             let mut invalid = false;
             let mut focus = None;
@@ -218,7 +217,7 @@ impl RenderSession {
             }
         }
         self.action_issue = None;
-        self.execute(plan.clone(), button.scope.clone());
+        self.execute(button.plan.clone(), button.scope.clone());
         self.refresh();
         None
     }
@@ -394,6 +393,26 @@ mod tests {
         assert_eq!(batch.len(), MAX_PENDING);
         assert!(s.complete_tool(batch[0].id, Ok(Json::Null)));
         assert_eq!(only(&mut s).statement, format!("q{MAX_PENDING}"));
+    }
+
+    #[test]
+    fn overdue_refresh_waits_for_an_in_flight_refetch() {
+        let mut s = session(
+            &["poll"],
+            r#"root = Stack([input])
+input = Input("search", null, null, null, $term)
+q = Query("poll", {term: $term}, "none", 2)"#,
+        );
+        let start = Instant::now();
+        s.tick(start);
+        let first = only(&mut s);
+        assert!(s.complete_tool(first.id, Ok(json!("old"))));
+        assert!(s.edit("input", "latest"));
+        let next = only(&mut s);
+        s.tick(start + Duration::from_secs(2));
+        assert_eq!(s.next_wake(), None);
+        assert!(s.complete_tool(next.id, Ok(json!("new"))));
+        assert_eq!(s.next_wake(), Some(start + Duration::from_secs(4)));
     }
 
     #[test]

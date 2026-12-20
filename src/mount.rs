@@ -284,7 +284,7 @@ impl Field {
 pub(crate) struct Button {
     pub scope: Option<String>,
     pub validates: bool,
-    pub plan: Option<Plan>,
+    pub plan: Plan,
 }
 #[derive(Default)]
 pub(crate) struct Mount {
@@ -345,27 +345,27 @@ impl Mount {
             Some(Kind::FormControl) => &["input"],
             Some(Kind::Buttons) => &["buttons"],
             Some(Kind::Button) => {
-                let plan = plan(e, "action").or_else(|| plan(e, "share"));
+                let Some(plan) = plan(e, "action").or_else(|| plan(e, "share")) else {
+                    return;
+                };
                 // Upstream react-ui: inside a form, a primary button validates
                 // before an action that leaves the page or changes data.
                 let validates = scope.is_some()
                     && string(e, "variant") == "primary"
-                    && plan.as_ref().is_some_and(|plan| {
-                        plan.steps.iter().any(|s| {
-                            matches!(
-                                s,
-                                Step::ToAssistant { .. }
-                                    | Step::Custom { .. }
-                                    | Step::Run { mutation: true, .. }
-                            )
-                        })
+                    && plan.steps.iter().any(|s| {
+                        matches!(
+                            s,
+                            Step::ToAssistant { .. }
+                                | Step::Custom { .. }
+                                | Step::Run { mutation: true, .. }
+                        )
                     });
                 self.press(key, scope, validates, plan);
                 &[]
             }
             Some(Kind::ListItem) => {
                 if let Some(plan) = plan(e, "action") {
-                    self.press(key, None, false, Some(plan));
+                    self.press(key, None, false, plan);
                 }
                 &[]
             }
@@ -376,7 +376,7 @@ impl Mount {
                     context: None,
                 };
                 let plan = Plan { steps: vec![say] };
-                self.press(key, None, false, Some(plan));
+                self.press(key, None, false, plan);
                 &[]
             }
             Some(
@@ -464,7 +464,7 @@ impl Mount {
             }
         }
     }
-    fn press(&mut self, key: Key, scope: Option<&str>, validates: bool, plan: Option<Plan>) {
+    fn press(&mut self, key: Key, scope: Option<&str>, validates: bool, plan: Plan) {
         self.buttons.insert(
             key,
             Button {

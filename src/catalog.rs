@@ -373,14 +373,23 @@ impl Kind {
 
     /// Optional props may be absent in an evaluated element even with a schema default.
     pub fn default_value(self, prop: &str) -> Option<&'static Value> {
-        CATALOG
-            .1
-            .component(self.name())?
-            .params
-            .iter()
-            .find(|p| p.name == prop)?
-            .default
-            .as_ref()
+        type Defaults = HashMap<(Kind, &'static str), &'static Value>;
+        static DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| {
+            let mut defaults = HashMap::new();
+            for &kind in Kind::ALL {
+                let component = CATALOG
+                    .1
+                    .component(kind.name())
+                    .expect("built-in component");
+                for param in &component.params {
+                    if let Some(value) = &param.default {
+                        defaults.insert((kind, param.name.as_str()), value);
+                    }
+                }
+            }
+            defaults
+        });
+        DEFAULTS.get(&(self, prop)).copied()
     }
 }
 

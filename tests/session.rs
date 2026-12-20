@@ -306,6 +306,17 @@ table = Table([Col("Name", rows.name), Col("Status", @Each(rows, "r", Tag(r.stat
 }
 
 #[test]
+fn actionless_buttons_are_disabled() {
+    let mut s = init();
+    assert!(s.replace(
+        r#"root = Stack([later])
+later = Button("Later")"#
+    ));
+    assert!(!s.press("later"));
+    assert!(s.drain_events().is_empty());
+}
+
+#[test]
 fn presses_wait_for_the_stream_to_finish() {
     let mut s = init();
     let id = s.begin();

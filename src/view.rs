@@ -421,10 +421,7 @@ impl Tree {
         button()
             .test_id(&key.id())
             .disabled(move || {
-                r.with(|s| {
-                    s.phase() != Phase::Finished
-                        || s.mount.buttons.get(&key).is_none_or(|b| b.plan.is_none())
-                })
+                r.with(|s| s.phase() != Phase::Finished || !s.mount.buttons.contains_key(&key))
             })
             .on_press(move || self.press(key))
             .flex_row()

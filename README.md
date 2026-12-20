@@ -43,10 +43,14 @@ It works like `@openuidev/react-lang`, but for NSH apps written in Rust: macOS, 
 - 🎨 **shadcn look.** Draws with your app's NSH theme; `openui_nsh::theme` ships shadcn/ui's black-and-white zinc tokens.
 - 🛡️ **Safe on untrusted output.** Uses `#![forbid(unsafe_code)]` and bounded parsing, and never makes network requests. Invalid statements are dropped while the rest still renders. A custom view that panics shows an error instead of crashing your app.
 
+For a server that generates schemas or evaluates replies, set `default-features = false` on the `openui-nsh` dependency. This builds `LibraryBuilder` and `RenderSession` without NSH. The default `native` feature includes views and charts.
+
 ## Quick start
 
+Add `nsh-core` directly because the `#[component]` macro expands to `::nsh_core` paths.
+
 ```sh
-cargo add openui-nsh
+cargo add openui-nsh nsh-core@0.9.0
 ```
 
 ```rust
@@ -56,7 +60,7 @@ use openui_nsh::{Library, Renderer, nsh_core::prelude::*, render};
 fn Reply() -> impl IntoElement {
     let ui = Renderer::new(Library::default());
     ui.begin();
-    // Feed model deltas as they arrive; the view updates after each push.
+    // Use ui.stream() for automatic batching of asynchronous deltas.
     ui.push("root = Stack([title, add])\n$count = 0\n");
     ui.push("title = TextContent(\"Guests: \" + $count)\n");
     ui.push("add = Button(\"Add guest\", @Set($count, $count + 1))");

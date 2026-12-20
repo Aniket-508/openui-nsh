@@ -34,6 +34,17 @@ Prompt the model to write `root` first and refer to content by name. NSH draws `
 
 ## Handle overlapping requests
 
+For a token stream, create one writer per request and capture it in the producer's callbacks.
+
+```rust
+let writer = ui.stream();
+assert!(writer.push("root = Stack([title])\n"));
+assert!(writer.push("title = TextContent(\"Latest\")"));
+assert!(writer.finish());
+```
+
+Each `writer.push()` queues text for the next display frame. `finish()` parses any queued text immediately. `cancel()` keeps the last displayed frame. A replacement response invalidates this writer and its scheduled frame. Late calls return `false`.
+
 `Renderer::push`, `finish` and `cancel` always target the latest stream. If an old request might still deliver text, keep the `StreamId` from `let id = ui.begin()` with that request and call `ui.update(|s| s.push(id, delta))` and `ui.update(|s| s.finish(id))`. Once a newer `begin()` runs, calls with the old ID return `false` and can't touch the new reply.
 
 ## Limits and diagnostics

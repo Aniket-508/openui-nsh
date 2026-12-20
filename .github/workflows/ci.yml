@@ -32,6 +32,18 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Format
         run: cargo fmt --all --check
+      - name: Check the headless crate
+        run: cargo check --locked --no-default-features
+      - name: Compile the README quick start in a fresh crate
+        run: |
+          consumer="$(mktemp -d)"
+          cargo init --lib --name quickstart "$consumer"
+          awk '/^## Quick start/{section=1} section && /^```rust/{code=1; next} code && /^```/{exit} code' README.md > "$consumer/src/lib.rs"
+          grep -q 'fn Reply' "$consumer/src/lib.rs"
+          cargo add --manifest-path "$consumer/Cargo.toml" --path "$PWD"
+          core="$(awk '/^cargo add openui-nsh /{print $4; exit}' README.md)"
+          cargo add --manifest-path "$consumer/Cargo.toml" "$core"
+          cargo check --manifest-path "$consumer/Cargo.toml"
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Rust tests

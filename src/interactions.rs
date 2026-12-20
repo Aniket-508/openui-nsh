@@ -63,8 +63,9 @@ impl RenderSession {
         self.refresh();
         true
     }
-    /// Earliest query refresh, after the first [`Self::tick`] establishes
-    /// the host's clock. Recheck after delivering tool results or ticking.
+    /// Next timer check after the first [`Self::tick`] establishes the host's
+    /// clock. Recheck after delivering tool results or ticking. A refetch
+    /// masking another query's deadline temporarily requires periodic checks.
     pub fn next_wake(&self) -> Option<Instant> {
         let (epoch, _) = self.clock?;
         epoch.checked_add(std::time::Duration::from_millis(self.wake_ms?))
@@ -428,6 +429,35 @@ q = Query("poll", {term: $term}, "none", 2)"#,
         assert_eq!(s.next_wake(), None);
         assert!(s.complete_tool(next.id, Ok(json!("new"))));
         assert_eq!(s.next_wake(), Some(start + Duration::from_secs(4)));
+    }
+
+    #[test]
+    fn overdue_refetch_does_not_block_another_refresh() {
+        let mut s = session(
+            &["poll"],
+            r#"root = Stack([input])
+input = Input("search", null, null, null, $term)
+slow = Query("poll", {term: $term}, "none", 2)
+independent = Query("poll", {}, "none", 3)"#,
+        );
+        let start = Instant::now();
+        s.tick(start);
+        for call in s.drain_tools() {
+            assert!(s.complete_tool(call.id, Ok(json!("old"))));
+        }
+        assert!(s.edit("input", "latest"));
+        assert_eq!(only(&mut s).statement, "slow");
+        s.tick(start + Duration::from_secs(2));
+        let deadline = start + Duration::from_secs(3);
+        let mut now = start + Duration::from_secs(2);
+        while now < deadline {
+            let wake = s.next_wake().expect("independent query needs a timer");
+            assert!(wake > now && wake <= deadline + Duration::from_millis(16));
+            s.tick(wake);
+            now = wake;
+        }
+        assert_eq!(only(&mut s).statement, "independent");
+        assert_eq!(s.next_wake(), None);
     }
 
     #[test]

@@ -517,15 +517,27 @@ impl RenderSession {
                     }
                 }
                 Effect::Event(event) => self.emit(event),
-                Effect::Wake { at_ms } => {
-                    // An explicit refetch may still be running at its previous
-                    // deadline. Wait for delivery instead of rescheduling a past timer.
-                    self.wake_ms = (at_ms > self.clock()).then_some(at_ms);
-                }
+                Effect::Wake { at_ms } => self.wake_ms = self.next_check(at_ms),
                 Effect::Redraw => {}
             }
         }
     }
+    fn next_check(&self, at_ms: u64) -> Option<u64> {
+        let now = self.clock();
+        if at_ms > now {
+            return Some(at_ms);
+        }
+        // The runtime reports only the minimum, including stale deadlines
+        // of in-flight refetches. Check once per frame while another timed
+        // query may be due, otherwise wait for tool delivery.
+        self.runtime
+            .parsed()
+            .queries
+            .iter()
+            .any(|q| q.refresh.is_some() && !self.runtime.query_status(&q.id).0)
+            .then(|| now.saturating_add(16))
+    }
+
     fn emit(&mut self, event: Event) {
         if event.kind == "open_url"
             && !event
